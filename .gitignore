@@ -42,4 +42,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 branch_structure.json
+
+# Firebase config files (contain API keys) - keep out of version control
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
 .gitignore
