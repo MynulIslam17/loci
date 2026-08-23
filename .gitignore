@@ -49,3 +49,5 @@ temp_interactive_push.bat
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 .gitignore
+config.bat
+node_modules
