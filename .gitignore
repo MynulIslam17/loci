@@ -45,3 +45,5 @@ app.*.map.json
 # Firebase config files (contain API keys) - keep out of version control
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
+config.bat
+node_modules
