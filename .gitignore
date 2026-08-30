@@ -53,3 +53,4 @@ branch_structure.json
 api_keys.json
 dart_defines.json
 
+.gitignore
