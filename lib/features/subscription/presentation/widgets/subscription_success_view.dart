@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
-import 'package:loci/features/subscription/data/models/store_subscription_plan.dart';
 import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_controller.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
@@ -52,11 +51,21 @@ class SubscriptionSuccessView extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Obx(() {
-              final StoreSubscriptionPlan? plan = controller.selectedPlan.value;
+              // Name the plan the backend verified, not the one last tapped.
+              final String? verified =
+                  Get.isRegistered<SubscriptionStatusController>()
+                  ? Get.find<SubscriptionStatusController>()
+                        .subscription
+                        .value
+                        ?.planName
+                  : null;
+              final String? name = (verified?.isNotEmpty ?? false)
+                  ? verified
+                  : controller.selectedPlan.value?.name;
               return Text(
-                plan == null
+                name == null
                     ? 'Your Loci Business plan is active.'
-                    : 'Your ${plan.name} plan is active.',
+                    : 'Your $name plan is active.',
                 textAlign: TextAlign.center,
                 style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
               );

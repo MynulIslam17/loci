@@ -65,18 +65,6 @@ class SubscriptionRepository {
     return res.body;
   }
 
-  /// Legacy Stripe cancellation only. Store plans return
-  /// `400 STORE_CANCEL_REQUIRED` — open the store's management page instead.
-  Future<Map<String, dynamic>?> cancelSubscription(String businessId) async {
-    final NetworkResponse res = await _network.deleteRequest(
-      url: '${AppUrl.mySubscription}?businessId=${Uri.encodeQueryComponent(businessId)}',
-    );
-    if (!res.isSuccess) {
-      throw Exception(res.errorMessage ?? 'Failed to cancel subscription');
-    }
-    return res.body;
-  }
-
   Future<Map<String, dynamic>> getMyBusinesses() async {
     final NetworkResponse res = await _network.getRequest(
       url: AppUrl.myBusiness,

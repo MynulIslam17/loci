@@ -148,6 +148,11 @@ class FakeSubscriptionService extends SubscriptionService {
   Object? subscriptionError;
   MySubscriptionModel? subscriptionResult;
   int statusCalls = 0;
+
+  /// When set, each status request waits on the next gate (in order), so a
+  /// test can control which response arrives first.
+  final List<Completer<MySubscriptionModel?>> statusGates =
+      <Completer<MySubscriptionModel?>>[];
   List<String> businessIds = <String>['biz-1'];
 
   @override
@@ -168,6 +173,7 @@ class FakeSubscriptionService extends SubscriptionService {
   @override
   Future<MySubscriptionModel?> getMySubscription(String businessId) async {
     statusCalls++;
+    if (statusGates.isNotEmpty) return statusGates.removeAt(0).future;
     final Object? error = subscriptionError;
     if (error != null) throw error;
     return subscriptionResult;

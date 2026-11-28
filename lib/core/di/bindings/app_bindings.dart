@@ -339,7 +339,8 @@ class AppBindings extends Bindings {
     Get.put<SubscriptionController>(
       SubscriptionController(
         currentUserId: () => auth.isLoggedIn ? auth.userModel?.id : null,
-        refreshStatus: () => Get.find<SubscriptionStatusController>().reload(),
+        refreshStatus: () =>
+            Get.find<SubscriptionStatusController>().reload(force: true),
         sessionChanges: sessionChanges(),
         connectivityRestored: connectivity?.isOffline.stream.map(
           (offline) => !offline,

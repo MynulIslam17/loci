@@ -11,8 +11,6 @@ class MySubscriptionModel {
   final String? currentPeriodStart;
   final String? currentPeriodEnd;
   final bool cancelAtPeriodEnd;
-  final String? stripeSubscriptionId;
-  final String? stripePriceId;
   final String? planId;
   final String? planName;
 
@@ -25,7 +23,7 @@ class MySubscriptionModel {
   final String? currency; // usd ...
   final SubscriptionCredits? credits;
 
-  /// `apple` | `google` | `stripe` (legacy).
+  /// `apple` | `google`. Backend Free records still say `stripe`.
   final String? provider;
 
   /// Real end of access (paid-through date, or grace end).
@@ -43,8 +41,6 @@ class MySubscriptionModel {
     this.currentPeriodStart,
     this.currentPeriodEnd,
     required this.cancelAtPeriodEnd,
-    this.stripeSubscriptionId,
-    this.stripePriceId,
     this.planId,
     this.planName,
     this.pendingPlanId,
@@ -118,8 +114,6 @@ class MySubscriptionModel {
       currentPeriodStart: json['currentPeriodStart']?.toString(),
       currentPeriodEnd: json['currentPeriodEnd']?.toString(),
       cancelAtPeriodEnd: json['cancelAtPeriodEnd'] == true,
-      stripeSubscriptionId: json['stripeSubscriptionId']?.toString(),
-      stripePriceId: json['stripePriceId']?.toString(),
       planId: json['planId']?.toString(),
       planName: json['planName']?.toString(),
       pendingPlanId: json['pendingPlanId']?.toString(),

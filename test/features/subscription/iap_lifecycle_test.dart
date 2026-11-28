@@ -213,9 +213,115 @@ void main() {
     );
     await service.dispose();
   });
+
+  GooglePlayPurchaseDetails ownedMonthly({String? accountToken}) =>
+      GooglePlayPurchaseDetails(
+        productID: LociIapProducts.monthly,
+        purchaseID: 'GPA.1',
+        verificationData: PurchaseVerificationData(
+          localVerificationData: '',
+          serverVerificationData: 'tok',
+          source: 'google_play',
+        ),
+        transactionDate: '1',
+        billingClientPurchase: _purchaseWrapper(accountToken: accountToken),
+        status: PurchaseStatus.purchased,
+      );
+
+  test(
+    'android: a backend rejection is NOT acknowledged (Play refunds it)',
+    () async {
+      final (
+        IapService service,
+        FakeStore store,
+        List<IapEvent> events,
+      ) = await setUpService(
+        (_) => const IapVerificationResult(IapVerification.rejected),
+        isAndroid: true,
+      );
+      store.updates.add(<PurchaseDetails>[
+        storePurchase(PurchaseStatus.purchased),
+      ]);
+      await pumpEventQueue();
+      expect(store.completed, isEmpty);
+      expect(events.last.type, IapEventType.verificationFailed);
+      await service.dispose();
+    },
+  );
+
+  test('android: a verified purchase is acknowledged', () async {
+    final (IapService service, FakeStore store, _) = await setUpService(
+      (_) => const IapVerificationResult(IapVerification.verified),
+      isAndroid: true,
+    );
+    store.updates.add(<PurchaseDetails>[
+      storePurchase(PurchaseStatus.purchased),
+    ]);
+    await pumpEventQueue();
+    expect(store.completed.length, 1);
+    await service.dispose();
+  });
+
+  test('android: never replaces a plan owned by another account', () async {
+    final (IapService service, FakeStore store, _) = await setUpService(
+      (_) => const IapVerificationResult(IapVerification.verified),
+      isAndroid: true,
+      past: () async => <GooglePlayPurchaseDetails>[
+        ownedMonthly(accountToken: 'other-account'),
+      ],
+    );
+    await expectLater(
+      service.purchase(LociIapProducts.yearly, applicationUserName: 'mine'),
+      throwsA(isA<IapOwnedByAnotherAccountException>()),
+    );
+    expect(store.bought, isEmpty);
+    await service.dispose();
+  });
+
+  test('android: replaces own plan (token match ignores case)', () async {
+    final GooglePlayPurchaseDetails mine = ownedMonthly(accountToken: 'ABC');
+    final (IapService service, FakeStore store, _) = await setUpService(
+      (_) => const IapVerificationResult(IapVerification.verified),
+      isAndroid: true,
+      past: () async => <GooglePlayPurchaseDetails>[mine],
+    );
+    await service.purchase(LociIapProducts.yearly, applicationUserName: 'abc');
+    expect(
+      (store.bought.single as GooglePlayPurchaseParam)
+          .changeSubscriptionParam
+          ?.oldPurchaseDetails,
+      same(mine),
+    );
+    await service.dispose();
+  });
+
+  test(
+    'android: owned-purchase lookup failure buys nothing (no 2nd sub)',
+    () async {
+      final (IapService service, FakeStore store, _) = await setUpService(
+        (_) => const IapVerificationResult(IapVerification.verified),
+        isAndroid: true,
+        past: () async => throw Exception('billing unavailable'),
+      );
+      await expectLater(
+        service.purchase(LociIapProducts.yearly, applicationUserName: 't'),
+        throwsA(isA<IapStoreLookupException>()),
+      );
+      expect(store.bought, isEmpty);
+      await service.dispose();
+    },
+  );
+
+  test('sameAccountToken', () {
+    expect(sameAccountToken('A-1', 'a-1'), isTrue);
+    expect(sameAccountToken(null, 'x'), isTrue);
+    expect(sameAccountToken('x', ''), isTrue);
+    expect(sameAccountToken('x', 'y'), isFalse);
+  });
 }
 
-PurchaseWrapper _purchaseWrapper() => PurchaseWrapper(
+PurchaseWrapper _purchaseWrapper({String? accountToken}) => PurchaseWrapper(
+  obfuscatedAccountId: accountToken,
   orderId: 'GPA.1',
   packageName: 'ui.neatboutique.jacobi',
   purchaseTime: 0,

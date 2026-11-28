@@ -120,7 +120,7 @@ abstract class AppUrl {
 
   //------subscription
   static const String mySubscription =
-      "$baseUrl/subscriptions/my"; // GET current (+ DELETE for legacy Stripe only); both require ?businessId=
+      "$baseUrl/subscriptions/my"; // GET current; requires ?businessId=
   static const String subscriptionAccountToken =
       "$baseUrl/subscriptions/account-token";
   static const String verifySubscription = "$baseUrl/subscriptions/verify";

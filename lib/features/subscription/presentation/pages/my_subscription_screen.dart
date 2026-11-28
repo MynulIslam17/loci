@@ -72,7 +72,9 @@ class MySubscriptionScreen extends StatelessWidget {
                 _RetryBanner(controller: controller, colorScheme: colorScheme),
                 const SizedBox(height: 12),
               ],
-              if (sub.inGracePeriod) ...[
+              // Grace period (still has access) or billing retry
+              // (past_due): either way the user must fix the payment.
+              if (sub.inGracePeriod || sub.isPastDue) ...[
                 _NoticeBanner(
                   icon: Icons.warning_amber_rounded,
                   color: colorScheme.error,
@@ -321,8 +323,11 @@ class _BillingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // A cancelled store plan stays active until the paid-through date.
+    // Billing retry: the renewal date has passed and the charge failed.
     final String renewLabel = sub.cancelAtPeriodEnd
         ? 'Access ends'
+        : sub.isPastDue
+        ? 'Payment failed'
         : 'Renews on';
     final String? endDate = _formatDate(
       sub.cancelAtPeriodEnd ? sub.accessEndsAt : sub.currentPeriodEnd,
@@ -364,7 +369,7 @@ class _BillingCard extends StatelessWidget {
 }
 
 /// Store plans can't be cancelled in-app: "Manage subscription" opens the
-/// App Store / Google Play page. Legacy Stripe plans keep the old cancel.
+/// App Store / Google Play page that bills the plan.
 class _ManageButton extends StatelessWidget {
   final MySubscriptionController controller;
   final MySubscriptionModel sub;
@@ -378,12 +383,19 @@ class _ManageButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool legacy = sub.provider != null && !sub.isStoreManaged;
+    if (!sub.isStoreManaged) {
+      // Not billed by the App Store / Google Play (web payments were
+      // removed from the app): nothing can be changed from here.
+      return Text(
+        'This plan isn\'t billed through the App Store or Google Play. '
+        'Contact support to change or cancel it.',
+        textAlign: TextAlign.center,
+        style: AppTextStyle.textSm(color: colorScheme.onSurfaceVariant),
+      );
+    }
     return Obx(() {
-      final bool busy = controller.isOpeningStore || controller.isCancelling;
-      final String label = legacy
-          ? 'Cancel subscription'
-          : sub.cancelAtPeriodEnd
+      final bool busy = controller.isOpeningStore;
+      final String label = sub.cancelAtPeriodEnd
           ? 'Resubscribe'
           : 'Manage subscription';
       return SizedBox(
@@ -391,20 +403,15 @@ class _ManageButton extends StatelessWidget {
         height: 48,
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
-            foregroundColor: legacy ? colorScheme.error : colorScheme.primary,
+            foregroundColor: colorScheme.primary,
             side: BorderSide(
-              color: (legacy ? colorScheme.error : colorScheme.primary)
-                  .withValues(alpha: 0.4),
+              color: colorScheme.primary.withValues(alpha: 0.4),
             ),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
             ),
           ),
-          onPressed: busy
-              ? null
-              : legacy
-              ? () => _confirmLegacyCancel(context)
-              : controller.manageSubscription,
+          onPressed: busy ? null : controller.manageSubscription,
           child: busy
               ? const SizedBox(
                   height: 20,
@@ -415,33 +422,6 @@ class _ManageButton extends StatelessWidget {
         ),
       );
     });
-  }
-
-  void _confirmLegacyCancel(BuildContext context) {
-    Get.dialog(
-      AlertDialog(
-        title: const Text('Cancel subscription?'),
-        content: const Text(
-          'Your plan will stop renewing. Access continues through the current paid period.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Get.back(),
-            child: const Text('Keep plan'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            onPressed: () {
-              Get.back();
-              controller.cancelLegacySubscription();
-            },
-            child: const Text('Cancel it'),
-          ),
-        ],
-      ),
-    );
   }
 }
 

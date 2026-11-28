@@ -42,17 +42,6 @@ class SubscriptionService {
     return null;
   }
 
-  Future<MySubscriptionModel?> cancelSubscription(String businessId) async {
-    final Map<String, dynamic>? body = await _repository.cancelSubscription(
-      businessId,
-    );
-    final dynamic data = body?['data'];
-    if (data is Map<String, dynamic>) {
-      return MySubscriptionModel.fromJson(data);
-    }
-    return null;
-  }
-
   Future<List<BusinessModel>> getMyBusinesses() async {
     final Map<String, dynamic> body = await _repository.getMyBusinesses();
     return MyBusinessResponseModel.fromJson(body).data;
