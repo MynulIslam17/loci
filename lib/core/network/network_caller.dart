@@ -755,11 +755,26 @@ class NetworkCaller {
   // ===========================================================
   // LOGGING
   // ===========================================================
+  /// Never print credentials, even in debug logs (they end up in device
+  /// logs, crash reports and screenshots).
+  static Map<String, String>? _redactHeaders(Map<String, String>? headers) {
+    if (headers == null) return null;
+    return headers.map(
+      (String key, String value) => MapEntry<String, String>(
+        key,
+        const <String>{'authorization', 'cookie', 'x-refresh-token'}
+                .contains(key.toLowerCase())
+            ? '<redacted>'
+            : value,
+      ),
+    );
+  }
+
   void _logRequest(String url, dynamic body, Map<String, String>? headers) {
     _logger.i('''
 ================== REQUEST ========================
 URL     : $url
-HEADERS : $headers
+HEADERS : ${_redactHeaders(headers)}
 BODY    : $body
 ====================================================''');
   }
@@ -774,7 +789,7 @@ BODY    : $body
     _logger.i('''
 ================== MULTIPART REQUEST ==============
 URL     : $url
-HEADERS : $headers
+HEADERS : ${_redactHeaders(headers)}
 FIELDS  : $fields
 ====================================================''');
 

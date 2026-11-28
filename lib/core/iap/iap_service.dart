@@ -189,6 +189,11 @@ class IapService {
   /// Android monthly ↔ yearly: pass the current purchase so Play replaces it
   /// instead of creating a second subscription. iOS handles this itself
   /// (both products are in one subscription group).
+  ///
+  /// Fails closed: if the owned purchases can't be read, or the owned plan
+  /// was bought for a different account, nothing is bought — a plain
+  /// purchase would start a second, separately billed Play subscription (or
+  /// replace someone else's).
   Future<PurchaseParam> _purchaseParam(
     ProductDetails product,
     String? applicationUserName,
@@ -201,24 +206,28 @@ class IapService {
     }
 
     GooglePlayPurchaseDetails? oldPurchase;
+    final List<GooglePlayPurchaseDetails> owned;
     try {
-      final List<GooglePlayPurchaseDetails> owned =
+      owned =
           await (_googlePastPurchases?.call() ??
               Future<List<GooglePlayPurchaseDetails>>.value(
                 const <GooglePlayPurchaseDetails>[],
               ));
-      for (final GooglePlayPurchaseDetails p in owned) {
-        if (p.productID != product.id &&
-            _config.productIds.contains(p.productID) &&
-            p.status != PurchaseStatus.error &&
-            p.status != PurchaseStatus.canceled) {
-          oldPurchase = p;
-          break;
+    } catch (error) {
+      throw IapStoreLookupException(error);
+    }
+    for (final GooglePlayPurchaseDetails p in owned) {
+      if (p.productID != product.id &&
+          _config.productIds.contains(p.productID) &&
+          p.status != PurchaseStatus.error &&
+          p.status != PurchaseStatus.canceled) {
+        final String? owner = p.billingClientPurchase.obfuscatedAccountId;
+        if (!sameAccountToken(owner, applicationUserName)) {
+          throw const IapOwnedByAnotherAccountException();
         }
+        oldPurchase = p;
+        break;
       }
-    } catch (_) {
-      // Fall back to a plain purchase; the server still keeps one
-      // subscription per owner.
     }
 
     return GooglePlayPurchaseParam(
@@ -332,7 +341,13 @@ class IapService {
 
       // Verify first; finish ONLY on a definitive server answer. On pending /
       // retryable the transaction stays open so the store re-delivers it.
-      if (result.status.shouldComplete) {
+      // Android: completing = acknowledging. Never acknowledge a purchase
+      // the backend rejected — Play then refunds it automatically (3 days)
+      // instead of charging for nothing.
+      final bool complete =
+          result.status == IapVerification.verified ||
+          (result.status == IapVerification.rejected && !_isAndroid);
+      if (complete) {
         try {
           await _completeIfNeeded(purchase);
         } catch (error) {
@@ -417,4 +432,27 @@ class IapService {
     _purchaseSubscription = null;
     await _events.close();
   }
+}
+
+/// Account tokens match, or one side is unknown (legacy purchase without a
+/// token). UUIDs compare case-insensitively (StoreKit upper-cases them).
+bool sameAccountToken(String? a, String? b) {
+  final String x = (a ?? '').trim().toLowerCase();
+  final String y = (b ?? '').trim().toLowerCase();
+  return x.isEmpty || y.isEmpty || x == y;
+}
+
+/// The store's owned purchases couldn't be read, so a plan change can't be
+/// set up safely. Retry later.
+class IapStoreLookupException implements Exception {
+  const IapStoreLookupException(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'IapStoreLookupException: $cause';
+}
+
+/// The store account already holds this app's subscription for a different
+/// app account.
+class IapOwnedByAnotherAccountException implements Exception {
+  const IapOwnedByAnotherAccountException();
 }

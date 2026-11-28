@@ -19,7 +19,15 @@ void main() {
   });
 
   test('free plan opens the plans screen', () {
-    expect(subscriptionRouteFor(status()), AppRoutes.subscription);
+    final SubscriptionStatusController s = status()..hasLoaded.value = true;
+    expect(s.isFree, isTrue);
+    expect(subscriptionRouteFor(s), AppRoutes.subscription);
+  });
+
+  test('unknown status (load failed) opens My Subscription, not the plans', () {
+    final SubscriptionStatusController s = status()
+      ..errorMessage.value = 'offline';
+    expect(subscriptionRouteFor(s), AppRoutes.mySubscription);
   });
 
   test('no status controller opens the plans screen', () {

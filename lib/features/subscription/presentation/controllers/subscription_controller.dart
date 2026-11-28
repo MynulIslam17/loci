@@ -135,7 +135,9 @@ class SubscriptionController extends GetxController
     DateTime Function()? clock,
     QueueStore? switchStore,
     Future<List<DeviceSubscription>> Function()? deviceSubscriptions,
+    Duration pendingGrace = const Duration(seconds: 8),
   }) : _serviceOverride = service,
+       _pendingGrace = pendingGrace,
        _deviceSubscriptionsOverride = deviceSubscriptions,
        _switchStore = switchStore ?? SecureQueueStore(),
        _now = clock ?? DateTime.now,
@@ -167,6 +169,10 @@ class SubscriptionController extends GetxController
   final QueueStore _switchStore;
   final Future<List<DeviceSubscription>> Function()?
   _deviceSubscriptionsOverride;
+
+  /// After the store reports "pending", how long to wait for it to complete
+  /// (e.g. a quick bank confirmation) before telling the user it's pending.
+  final Duration _pendingGrace;
   bool _recovering = false;
 
   /// The user tapped a plan during this visit to the plans screen (so a
@@ -304,6 +310,7 @@ class SubscriptionController extends GetxController
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appInForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       unawaited(processPendingQueue());
       unawaited(recoverUnfinishedTransactions());
@@ -318,16 +325,35 @@ class SubscriptionController extends GetxController
   Future<void> recoverUnfinishedTransactions() async {
     if (_recovering || !_iapService.isAvailable) return;
     if ((_currentUserId() ?? '').isEmpty) return;
+    final String userId = _currentUserId() ?? '';
+    final InAppPurchase store = _store ?? InAppPurchase.instance;
     final Future<List<PurchaseDetails>> Function()? loader =
         _unfinishedOverride ??
-        (_platform == StorePlatform.apple ? _loadUnfinishedApple : null);
+        switch (_platform) {
+          StorePlatform.apple => _loadUnfinishedApple,
+          StorePlatform.google => () => _loadUnacknowledgedGoogle(store),
+          null => null,
+        };
     if (loader == null) return;
     _recovering = true;
     try {
       final List<PurchaseDetails> unfinished = await loader();
-      if (unfinished.isNotEmpty) {
-        await _iapService.handleRecoveredPurchases(unfinished);
-      }
+      if (unfinished.isEmpty) return;
+      // Only this account's transactions: another account's stay open for
+      // it (verifying them here would be rejected — or worse, on Android,
+      // acknowledged for the wrong account).
+      final String? token = await _accountToken(userId);
+      if (token == null || _currentUserId() != userId) return;
+      final List<PurchaseDetails> mine = unfinished
+          .where(
+            (PurchaseDetails p) => sameAccountToken(accountTokenOf(p), token),
+          )
+          .toList();
+      if (mine.isEmpty) return;
+      _recoveredIds.addAll(
+        mine.map((PurchaseDetails p) => p.purchaseID).whereType<String>(),
+      );
+      await _iapService.handleRecoveredPurchases(mine);
     } catch (_) {
       // Try again on the next launch / resume.
     } finally {
@@ -355,6 +381,35 @@ class SubscriptionController extends GetxController
         )
         .toList();
   }
+
+  /// Play purchases that were paid but never acknowledged (app killed before
+  /// verify, verify failed, pending payment approved while closed). Play
+  /// refunds them after 3 days unless they're verified + acknowledged.
+  static Future<List<PurchaseDetails>> _loadUnacknowledgedGoogle(
+    InAppPurchase store,
+  ) async {
+    final List<GooglePlayPurchaseDetails> owned = await _loadGooglePurchases(
+      store,
+    );
+    return owned
+        .where(
+          (GooglePlayPurchaseDetails p) =>
+              !p.billingClientPurchase.isAcknowledged &&
+              p.status == PurchaseStatus.purchased,
+        )
+        .toList();
+  }
+
+  /// The account token a store transaction was bought under, if known.
+  static String? accountTokenOf(PurchaseDetails p) => switch (p) {
+    SK2PurchaseDetails() => p.appAccountToken,
+    GooglePlayPurchaseDetails() => p.billingClientPurchase.obfuscatedAccountId,
+    _ => null,
+  };
+
+  /// Transactions handed in by recovery — never the store's reply to the
+  /// purchase in progress.
+  final Set<String> _recoveredIds = <String>{};
 
   static Future<List<GooglePlayPurchaseDetails>> _loadGooglePurchases(
     InAppPurchase store,
@@ -409,13 +464,18 @@ class SubscriptionController extends GetxController
   /// iOS only: does this device's Apple ID already subscribe for another
   /// Loci account? Never throws; unknown → false (the backend still guards).
   Future<bool> checkStoreAccount() async {
-    if (_platform != StorePlatform.apple) return false;
+    final StorePlatform? platform = _platform;
+    if (platform == null) return false;
     final String userId = _currentUserId() ?? '';
     if (userId.isEmpty) return false;
     try {
       final String? token = await _accountToken(userId);
+      final InAppPurchase store = _store ?? InAppPurchase.instance;
       final List<DeviceSubscription> subs =
-          await (_deviceSubscriptionsOverride ?? _loadAppleSubscriptions)();
+          await (_deviceSubscriptionsOverride ??
+              (platform == StorePlatform.apple
+                  ? _loadAppleSubscriptions
+                  : () => _loadGoogleSubscriptions(store)))();
       if (_currentUserId() != userId) return false; // account switched
       final bool elsewhere = storeAccountOwnedElsewhere(
         subs,
@@ -428,6 +488,28 @@ class SubscriptionController extends GetxController
       logSubscriptionError('store account check', error);
       return false;
     }
+  }
+
+  /// Play only returns subscriptions that are currently owned.
+  static Future<List<DeviceSubscription>> _loadGoogleSubscriptions(
+    InAppPurchase store,
+  ) async {
+    final List<GooglePlayPurchaseDetails> owned = await _loadGooglePurchases(
+      store,
+    );
+    final DateTime owning = DateTime.now().add(const Duration(days: 1));
+    return owned
+        .where(
+          (GooglePlayPurchaseDetails p) => p.status == PurchaseStatus.purchased,
+        )
+        .map(
+          (GooglePlayPurchaseDetails p) => (
+            productId: p.productID,
+            accountToken: p.billingClientPurchase.obfuscatedAccountId,
+            expires: owning,
+          ),
+        )
+        .toList();
   }
 
   static Future<List<DeviceSubscription>> _loadAppleSubscriptions() async {
@@ -660,8 +742,19 @@ class SubscriptionController extends GetxController
             : null;
       case IapEventType.purchasePending:
         if (_isCurrent(event.productId)) {
+          // Ask to Buy / slow payment: the answer may take days. After a
+          // short grace, tell the user instead of spinning until the
+          // timeout; the purchase stream + queue still activate the plan
+          // when it completes.
           isAwaitingApproval.value = true;
-          infoMessage.value = 'Waiting for approval…';
+          infoMessage.value = SubscriptionMessages.awaitingApproval;
+          final Completer<PurchaseOutcome>? result = _purchaseResult;
+          _purchaseTimer?.cancel();
+          _purchaseTimer = Timer(_pendingGrace, () {
+            if (result == null || !identical(_purchaseResult, result)) return;
+            _finishPurchase(PurchaseOutcome.pending);
+            infoMessage.value = SubscriptionMessages.awaitingApproval;
+          });
         }
       case IapEventType.verificationStarted:
         if (_restoring) {
@@ -794,6 +887,7 @@ class SubscriptionController extends GetxController
     if (pending == null ||
         purchase == null ||
         startedAt == null ||
+        _recoveredIds.contains(purchase.purchaseID) ||
         event.productId == pending ||
         !LociIapProducts.all.contains(event.productId)) {
       return false;
@@ -902,10 +996,16 @@ class SubscriptionController extends GetxController
 
     try {
       final String? token = await _accountToken(userId);
-      // Don't open the store sheet for a purchase that can't succeed.
-      if (await checkStoreAccount()) {
+      if (token == null) {
+        // Fail closed: a purchase without the account token can't be tied
+        // to this Loci account and could be claimed by whoever verifies it
+        // first (e.g. another account signed in later on this device).
+        errorMessage.value = SubscriptionMessages.storeFailed;
+        _finishPurchase(PurchaseOutcome.failed);
+      } else if (await checkStoreAccount()) {
+        // Don't open the store sheet for a purchase that can't succeed.
         errorMessage.value = SubscriptionMessages.storeAccountUsedElsewhere(
-          isIOS: true,
+          isIOS: _platform == StorePlatform.apple,
         );
         _finishPurchase(PurchaseOutcome.failed);
       } else {
@@ -915,6 +1015,16 @@ class SubscriptionController extends GetxController
         );
         if (!started) _finishPurchase(PurchaseOutcome.failed);
       }
+    } on IapOwnedByAnotherAccountException {
+      storeAccountInUseElsewhere.value = true;
+      errorMessage.value = SubscriptionMessages.storeAccountUsedElsewhere(
+        isIOS: _platform == StorePlatform.apple,
+      );
+      _finishPurchase(PurchaseOutcome.failed);
+    } on IapStoreLookupException catch (error) {
+      logSubscriptionError('purchase lookup', error);
+      errorMessage.value = SubscriptionMessages.storeOffline;
+      _finishPurchase(PurchaseOutcome.failed);
     } catch (error) {
       logSubscriptionError('purchase', error);
       errorMessage.value = friendlySubscriptionError(
@@ -924,20 +1034,33 @@ class SubscriptionController extends GetxController
       _finishPurchase(PurchaseOutcome.failed);
     }
 
-    return result.future.timeout(
-      _purchaseTimeout,
-      onTimeout: () {
-        // Still pending in the store; the stream + queue keep handling it.
-        infoMessage.value =
-            'Your purchase is still being processed. We\'ll activate your plan once it completes.';
-        _finishPurchase(PurchaseOutcome.pending);
-        return PurchaseOutcome.pending;
-      },
-    );
+    if (!result.isCompleted) _armPurchaseTimeout(result);
+    return result.future;
   }
 
-  /// Account token binds the purchase to this Loci account. Without it the
-  /// purchase still works (legacy "first account to verify wins").
+  bool _appInForeground = true;
+  Timer? _purchaseTimer;
+
+  /// The store gives no answer: report "still processing" after
+  /// [_purchaseTimeout] — but never while the store sheet is still open (the
+  /// app is inactive/paused then; the user may be typing card details).
+  void _armPurchaseTimeout(Completer<PurchaseOutcome> result) {
+    _purchaseTimer?.cancel();
+    _purchaseTimer = Timer(_purchaseTimeout, () {
+      if (result.isCompleted || !identical(_purchaseResult, result)) return;
+      if (!_appInForeground) {
+        _armPurchaseTimeout(result);
+        return;
+      }
+      // Still pending in the store; the stream + queue keep handling it.
+      infoMessage.value =
+          'Your purchase is still being processed. We\'ll activate your plan once it completes.';
+      _finishPurchase(PurchaseOutcome.pending);
+    });
+  }
+
+  /// Account token binds a purchase to this Loci account; null when it
+  /// couldn't be fetched (purchases then refuse to start).
   Future<String?> _accountToken(String userId) async {
     try {
       return await _service.getAccountToken(userId);
@@ -951,6 +1074,8 @@ class SubscriptionController extends GetxController
     final Completer<PurchaseOutcome>? result = _purchaseResult;
     _purchaseResult = null;
     _pendingProductId = null;
+    _purchaseTimer?.cancel();
+    _purchaseTimer = null;
     isPurchasing.value = false;
     isAwaitingApproval.value = false;
     if (result != null && !result.isCompleted) result.complete(outcome);

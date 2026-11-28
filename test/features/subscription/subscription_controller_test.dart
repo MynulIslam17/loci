@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:loci/features/subscription/presentation/subscription_messages.dart';
 import 'package:get/get.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart'
+    show SK2PurchaseDetails;
 import 'package:loci/features/subscription/data/config/loci_iap_products.dart';
 import 'package:loci/features/subscription/data/models/purchase_evidence.dart';
 import 'package:loci/features/subscription/data/models/verify_result.dart';
@@ -50,6 +52,7 @@ void main() {
       restoreQuietPeriod: const Duration(milliseconds: 20),
       switchStore: switchStore,
       deviceSubscriptions: () async => deviceSubs,
+      pendingGrace: const Duration(milliseconds: 100),
     );
     Get.put<SubscriptionController>(c);
     return c;
@@ -212,16 +215,15 @@ void main() {
   });
 
   test(
-    'purchase still works without the account token (legacy path)',
+    'no account token: purchase fails closed, store sheet never opens',
     () async {
       service.tokenFails = true;
       final SubscriptionController c = build();
       await pumpEventQueue();
-      expect(
-        await buy(c, <PurchaseStatus>[PurchaseStatus.purchased]),
-        PurchaseOutcome.success,
-      );
-      expect(store.bought.single.applicationUserName, isNull);
+      expect(await c.purchase(LociIapProducts.monthly), PurchaseOutcome.failed);
+      expect(store.bought, isEmpty);
+      expect(c.isPurchasing.value, isFalse);
+      expect(c.errorMessage.value, SubscriptionMessages.storeFailed);
     },
   );
 
@@ -354,6 +356,42 @@ void main() {
       expect(statusRefreshes, 0);
     },
   );
+
+  test("recovery leaves another Loci account's transactions open", () async {
+    PurchaseDetails sk2(String id, String? token) {
+      final SK2PurchaseDetails p = SK2PurchaseDetails(
+        productID: LociIapProducts.monthly,
+        purchaseID: id,
+        verificationData: PurchaseVerificationData(
+          localVerificationData: '',
+          serverVerificationData: 'eyJhbGciOiJFUzI1NiJ9.eyJ0eCI6MX0.c2ln',
+          source: 'app_store',
+        ),
+        transactionDate: '1700000000000',
+        status: PurchaseStatus.purchased,
+        appAccountToken: token,
+      );
+      p.pendingCompletePurchase = true;
+      return p;
+    }
+
+    service.accountToken = 'aaaa-mine';
+    unfinished = <PurchaseDetails>[
+      sk2('1', 'AAAA-MINE'),
+      sk2('2', 'bbbb-someone-else'),
+      sk2('3', null), // legacy, no token
+    ];
+    build();
+    await pumpEventQueue();
+    expect(
+      service.verified.map((Map<String, dynamic> b) => b['transactionId']),
+      unorderedEquals(<String>['1', '3']),
+    );
+    expect(
+      store.completed.map((PurchaseDetails p) => p.purchaseID),
+      isNot(contains('2')),
+    );
+  });
 
   test('recovery waits for sign-in', () async {
     unfinished = <PurchaseDetails>[storePurchase(PurchaseStatus.purchased)];
@@ -576,12 +614,43 @@ void main() {
       expect(await c.checkStoreAccount(), isFalse);
     });
 
-    test('Android never runs the Apple check', () async {
-      deviceSubs = <DeviceSubscription>[active('zzz')];
-      final SubscriptionController c = build(platform: StorePlatform.google);
-      await pumpEventQueue();
-      expect(await c.checkStoreAccount(), isFalse);
-    });
+    test(
+      'Google account owned by another Loci account is flagged too',
+      () async {
+        service.accountToken = 'aaa';
+        deviceSubs = <DeviceSubscription>[active('zzz')];
+        final SubscriptionController c = build(platform: StorePlatform.google);
+        await pumpEventQueue();
+        expect(await c.checkStoreAccount(), isTrue);
+        deviceSubs = <DeviceSubscription>[active('aaa')];
+        expect(await c.checkStoreAccount(), isFalse);
+      },
+    );
+
+    test(
+      'pending that never completes is reported after the grace, not 3 min',
+      () async {
+        final SubscriptionController c = build();
+        await pumpEventQueue();
+        final Stopwatch sw = Stopwatch()..start();
+        final Future<PurchaseOutcome> outcome = c.purchase(
+          LociIapProducts.monthly,
+        );
+        await pumpEventQueue();
+        store.updates.add(<PurchaseDetails>[
+          storePurchase(PurchaseStatus.pending),
+        ]);
+        await pumpEventQueue();
+        expect(c.isAwaitingApproval.value, isTrue);
+        expect(await outcome, PurchaseOutcome.pending);
+        expect(
+          sw.elapsedMilliseconds,
+          lessThan(300),
+        ); // grace 100ms < timeout 300ms
+        expect(c.infoMessage.value, SubscriptionMessages.awaitingApproval);
+        expect(service.verified, isEmpty);
+      },
+    );
   });
 
   group('plan switches and concurrency', () {

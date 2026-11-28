@@ -8,11 +8,16 @@ import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/confirm_dialog.dart';
 
 /// Where the Subscription entry leads. Subscribers go to "My Subscription"
-/// (plan, credits, manage); everyone else goes to the plans.
-String subscriptionRouteFor(SubscriptionStatusController? status) =>
-    status?.subscription.value != null
-    ? AppRoutes.mySubscription
-    : AppRoutes.subscription;
+/// (plan, credits, manage); confirmed non-subscribers go to the plans. If the
+/// status couldn't be loaded, "My Subscription" shows the error with a retry
+/// — never the plans, where a subscriber could start a second purchase.
+String subscriptionRouteFor(SubscriptionStatusController? status) {
+  if (status == null) return AppRoutes.subscription;
+  if (status.subscription.value != null || !status.hasLoaded.value) {
+    return AppRoutes.mySubscription;
+  }
+  return AppRoutes.subscription;
+}
 
 /// Subscription is shown to everyone but only business owners (and admins)
 /// can use it — members see it locked until a business claim is approved.
