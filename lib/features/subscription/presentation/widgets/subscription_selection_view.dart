@@ -24,8 +24,14 @@ import 'package:loci/shared/widgets/custom_button.dart';
   required bool selectedIsPaid,
   required MySubscriptionModel? current,
   String? scheduledProductId,
+  bool storeAccountInUseElsewhere = false,
 }) {
   if (selectedName == null) return (label: 'Choose a plan', enabled: false);
+  // The device's Apple ID pays for another Loci account: no purchase from
+  // here can succeed (the store won't sell a second plan in the group).
+  if (current == null && selectedIsPaid && storeAccountInUseElsewhere) {
+    return (label: 'Apple ID used by another account', enabled: false);
+  }
   if (current != null) {
     final String? currentProduct = MySubscriptionController.productIdFor(
       current,
@@ -45,6 +51,8 @@ import 'package:loci/shared/widgets/custom_button.dart';
     }
     return (label: 'Switch to $selectedName', enabled: true);
   }
+  // No paid plan means the user is on Free.
+  if (!selectedIsPaid) return (label: 'Your current plan', enabled: false);
   return (label: 'Continue with $selectedName', enabled: true);
 }
 
@@ -110,6 +118,12 @@ class SubscriptionSelectionView extends StatelessWidget {
                 Obx(() {
                   final MySubscriptionModel? current = _current;
                   if (current == null || current.isFreePlan) {
+                    if (controller.storeAccountInUseElsewhere.value) {
+                      return const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: StoreAccountElsewhereBanner(),
+                      );
+                    }
                     return const _BusinessPlanHero();
                   }
                   final String? productId =
@@ -143,9 +157,9 @@ class SubscriptionSelectionView extends StatelessWidget {
                               storePrice: controller
                                   .productFor(plan.productId)
                                   ?.price,
-                              isCurrent:
-                                  plan.productId != null &&
-                                  plan.productId == currentProduct,
+                              isCurrent: currentProduct == null
+                                  ? !plan.isPaid
+                                  : plan.productId == currentProduct,
                             ),
                           ),
                         )
@@ -171,6 +185,8 @@ class SubscriptionSelectionView extends StatelessWidget {
                   selectedIsPaid: plan?.isPaid ?? false,
                   current: _current,
                   scheduledProductId: controller.scheduledSwitchProductId.value,
+                  storeAccountInUseElsewhere:
+                      controller.storeAccountInUseElsewhere.value,
                 );
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -336,6 +352,57 @@ class CurrentPlanBanner extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown before any purchase attempt when the device's Apple ID already
+/// pays for Loci Business on a different Loci account.
+class StoreAccountElsewhereBanner extends StatelessWidget {
+  const StoreAccountElsewhereBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = context.colorScheme;
+    return Container(
+      key: const Key('store_account_elsewhere_banner'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.errorContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.error.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.info_outline_rounded, color: colors.error),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Subscribed on another Loci account',
+                  style: AppTextStyle.textMd(
+                    color: colors.onSurface,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'The Apple ID on this device already pays for Loci '
+                  'Business on a different Loci account, so it can\'t buy '
+                  'another plan here.\n\n'
+                  '• Sign in to that Loci account to use or manage it, or\n'
+                  '• Sign in with another Apple ID in Settings › App Store '
+                  'to subscribe this account.',
+                  style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

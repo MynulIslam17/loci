@@ -28,6 +28,7 @@ void main() {
   late MemoryQueueStore switchStore;
 
   List<PurchaseDetails> unfinished = <PurchaseDetails>[];
+  List<DeviceSubscription> deviceSubs = <DeviceSubscription>[];
 
   SubscriptionController build({
     StorePlatform platform = StorePlatform.apple,
@@ -48,6 +49,7 @@ void main() {
       purchaseTimeout: const Duration(milliseconds: 300),
       restoreQuietPeriod: const Duration(milliseconds: 20),
       switchStore: switchStore,
+      deviceSubscriptions: () async => deviceSubs,
     );
     Get.put<SubscriptionController>(c);
     return c;
@@ -65,6 +67,7 @@ void main() {
     session = StreamController<Object?>.broadcast();
     connectivity = StreamController<bool>.broadcast();
     unfinished = <PurchaseDetails>[];
+    deviceSubs = <DeviceSubscription>[];
   });
 
   tearDown(() async {
@@ -449,6 +452,135 @@ void main() {
       await pumpEventQueue();
       expect(c.errorMessage.value, isNull);
       expect(c.productFor(LociIapProducts.monthly), isNotNull);
+    });
+  });
+
+  group('plans screen state and store account', () {
+    final DateTime now = DateTime.utc(2026, 11, 28, 4);
+    DeviceSubscription active(String? token) => (
+      productId: LociIapProducts.yearly,
+      accountToken: token,
+      expires: now.add(const Duration(days: 20)),
+    );
+
+    test('storeAccountOwnedElsewhere', () {
+      bool check(List<DeviceSubscription> subs, [String? mine = 'aaa']) =>
+          storeAccountOwnedElsewhere(subs, accountToken: mine, now: now);
+      expect(check(<DeviceSubscription>[]), isFalse);
+      expect(check(<DeviceSubscription>[active('BBB')]), isTrue);
+      // Same account (case differs: StoreKit upper-cases UUIDs).
+      expect(check(<DeviceSubscription>[active('AAA')]), isFalse);
+      expect(
+        check(<DeviceSubscription>[active('bbb'), active('AAA')]),
+        isFalse,
+      );
+      // Expired, untagged, foreign products and unknown token never block.
+      expect(
+        check(<DeviceSubscription>[
+          (
+            productId: LociIapProducts.yearly,
+            accountToken: 'bbb',
+            expires: now.subtract(const Duration(minutes: 1)),
+          ),
+          (
+            productId: LociIapProducts.yearly,
+            accountToken: null,
+            expires: now.add(const Duration(days: 1)),
+          ),
+          (
+            productId: 'other.app.product',
+            accountToken: 'bbb',
+            expires: now.add(const Duration(days: 1)),
+          ),
+        ]),
+        isFalse,
+      );
+      expect(check(<DeviceSubscription>[active('bbb')], null), isFalse);
+    });
+
+    test('reopening the plans forgets the last tap and old errors', () async {
+      final SubscriptionController c = build(clock: () => now);
+      await pumpEventQueue();
+      c.selectPlan(
+        c.plans.firstWhere((p) => p.productId == LociIapProducts.yearly),
+      );
+      c.errorMessage.value = 'old error';
+      c.openPlans();
+      expect(c.selectedPlan.value?.productId, LociIapProducts.monthly);
+      expect(c.errorMessage.value, isNull);
+    });
+
+    test(
+      'switching Loci account resets selection, errors and the check',
+      () async {
+        final SubscriptionController c = build(clock: () => now);
+        await pumpEventQueue();
+        c.selectPlan(
+          c.plans.firstWhere((p) => p.productId == LociIapProducts.yearly),
+        );
+        c.errorMessage.value =
+            'This purchase was made from a different Loci account';
+        c.storeAccountInUseElsewhere.value = true;
+        userId = 'userB';
+        session.add(null);
+        await pumpEventQueue();
+        expect(c.selectedPlan.value?.productId, LociIapProducts.monthly);
+        expect(c.errorMessage.value, isNull);
+        expect(c.storeAccountInUseElsewhere.value, isFalse);
+      },
+    );
+
+    test(
+      'a late-loading current plan does not override the user\'s tap',
+      () async {
+        final SubscriptionController c = build(clock: () => now);
+        await pumpEventQueue();
+        c.openPlans();
+        c.selectPlan(
+          c.plans.firstWhere((p) => p.productId == LociIapProducts.yearly),
+        );
+        c.syncSelectionWithCurrent();
+        expect(c.selectedPlan.value?.productId, LociIapProducts.yearly);
+      },
+    );
+
+    test(
+      'Apple ID owned by another account: flagged on open, store never opened',
+      () async {
+        service.accountToken = 'aaa';
+        deviceSubs = <DeviceSubscription>[active('BBB')];
+        final SubscriptionController c = build(clock: () => now);
+        await pumpEventQueue();
+        c.openPlans();
+        await pumpEventQueue();
+        expect(c.storeAccountInUseElsewhere.value, isTrue);
+
+        final PurchaseOutcome outcome = await c.purchase(
+          LociIapProducts.monthly,
+        );
+        expect(outcome, PurchaseOutcome.failed);
+        expect(store.bought, isEmpty);
+        expect(c.isPurchasing.value, isFalse);
+        expect(
+          c.errorMessage.value,
+          SubscriptionMessages.storeAccountUsedElsewhere(isIOS: true),
+        );
+      },
+    );
+
+    test('own subscription on the Apple ID does not block', () async {
+      service.accountToken = 'aaa';
+      deviceSubs = <DeviceSubscription>[active('AAA')];
+      final SubscriptionController c = build(clock: () => now);
+      await pumpEventQueue();
+      expect(await c.checkStoreAccount(), isFalse);
+    });
+
+    test('Android never runs the Apple check', () async {
+      deviceSubs = <DeviceSubscription>[active('zzz')];
+      final SubscriptionController c = build(platform: StorePlatform.google);
+      await pumpEventQueue();
+      expect(await c.checkStoreAccount(), isFalse);
     });
   });
 
