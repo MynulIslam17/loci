@@ -43,6 +43,12 @@ class SubscriptionStatusController extends GetxController
 
   String? _businessId;
   Future<void>? _inFlight;
+
+  /// Bumped by every new request and by [clear]; an answer from an older
+  /// generation is dropped so it can never overwrite newer state (e.g. the
+  /// pre-purchase status arriving after a verified purchase, or the previous
+  /// account's status arriving after an account switch).
+  int _generation = 0;
   StreamSubscription<Object?>? _sessionSub;
 
   String? get businessId => _businessId;
@@ -65,7 +71,7 @@ class SubscriptionStatusController extends GetxController
       // New session (login / account switch / logout): never show the previous
       // user's plan.
       clear();
-      unawaited(reload());
+      unawaited(reload(force: true));
     });
     unawaited(reload());
   }
@@ -84,6 +90,9 @@ class SubscriptionStatusController extends GetxController
 
   /// Clears cached status (logout / account switch).
   void clear() {
+    _generation++;
+    _inFlight = null;
+    isLoading.value = false;
     subscription.value = null;
     hasLoaded.value = false;
     hasNoBusiness.value = false;
@@ -91,16 +100,27 @@ class SubscriptionStatusController extends GetxController
     _businessId = null;
   }
 
-  /// Fetches the owner's subscription. Concurrent calls share one request.
-  Future<void> reload() {
+  /// Fetches the owner's subscription. Concurrent calls share one request,
+  /// unless [force] — use it when the server state just changed (a verified
+  /// purchase): a request already in flight may predate the change.
+  Future<void> reload({bool force = false}) {
     if (!_canAccess()) return Future<void>.value();
-    return _inFlight ??= _reload().whenComplete(() => _inFlight = null);
+    final Future<void>? running = _inFlight;
+    if (running != null && !force) return running;
+    final int generation = ++_generation;
+    late final Future<void> request;
+    request = _reload(generation).whenComplete(() {
+      if (identical(_inFlight, request)) _inFlight = null;
+    });
+    return _inFlight = request;
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload(int generation) async {
+    bool current() => generation == _generation;
     isLoading.value = true;
     try {
       final String? businessId = await _resolveBusinessId();
+      if (!current()) return;
       if (businessId == null) {
         hasNoBusiness.value = true;
         subscription.value = null;
@@ -112,18 +132,22 @@ class SubscriptionStatusController extends GetxController
       final MySubscriptionModel? result = await _service.getMySubscription(
         businessId,
       );
+      if (!current()) return;
       subscription.value = result;
       hasLoaded.value = true;
       errorMessage.value = null;
     } catch (e) {
-      // Network error ≠ free plan: keep the last known status.
+      if (!current()) return;
+      // Network error ≠ free plan: keep the last known status. Re-resolve the
+      // business next time (it may have been deleted or transferred).
+      _businessId = null;
       logSubscriptionError('status', e);
       errorMessage.value = friendlySubscriptionError(
         e,
         fallback: SubscriptionMessages.statusUnavailable,
       );
     } finally {
-      isLoading.value = false;
+      if (current()) isLoading.value = false;
     }
   }
 

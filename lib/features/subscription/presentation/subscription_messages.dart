@@ -37,6 +37,11 @@ abstract final class SubscriptionMessages {
 
   /// The store answered "you're already subscribed" with a purchase that the
   /// backend links to a different Loci account.
+  static const String awaitingApproval =
+      'Your purchase is waiting for approval (for example Ask to Buy). We\'ll '
+      'activate your plan as soon as it\'s approved — you don\'t need to buy '
+      'again.';
+
   static String storeAccountUsedElsewhere({required bool isIOS}) {
     final String account = isIOS ? 'Apple ID' : 'Google account';
     return 'This $account already has a Loci subscription on a different '
@@ -44,8 +49,6 @@ abstract final class SubscriptionMessages {
         'different $account.';
   }
 
-  static const String cancelFailed =
-      'Couldn\'t cancel your subscription. Please try again.';
 }
 
 bool _isConnectivityError(Object error) {

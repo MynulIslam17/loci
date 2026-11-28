@@ -5,7 +5,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/subscription/data/config/loci_iap_products.dart';
 import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
-import 'package:loci/features/subscription/domain/services/subscription_service.dart';
 import 'package:loci/features/subscription/presentation/subscription_messages.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_controller.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
@@ -13,22 +12,19 @@ import 'package:loci/features/subscription/presentation/controllers/subscription
 /// "My Subscription" screen. Reads the app-wide, server-authoritative
 /// [SubscriptionStatusController]; never edits the subscription locally.
 class MySubscriptionController extends GetxController {
-  MySubscriptionController(this._status, this._service);
+  MySubscriptionController(this._status);
 
   final SubscriptionStatusController _status;
-  final SubscriptionService _service;
 
   static const String androidPackage = 'ui.neatboutique.jacobi';
 
   final RxBool _isOpeningStore = false.obs;
-  final RxBool _isCancelling = false.obs;
 
   bool get isLoading => _status.isLoading.value;
   bool get hasLoaded => _status.hasLoaded.value;
   bool get showInitialShimmer => isLoading && !hasLoaded;
   bool get hasNoBusiness => _status.hasNoBusiness.value;
   bool get isOpeningStore => _isOpeningStore.value;
-  bool get isCancelling => _isCancelling.value;
 
   /// Error of the last refresh. With a known status it's shown as a retry
   /// banner — never as the paywall.
@@ -46,8 +42,17 @@ class MySubscriptionController extends GetxController {
   /// Price shown for the active plan: the store's localized price (what the
   /// user is actually billed), falling back to the server's amount only when
   /// the store product isn't loaded. Pure for testing.
-  static String displayPrice(MySubscriptionModel sub, {String? storePrice}) {
-    if (sub.isStoreManaged && (storePrice?.isNotEmpty ?? false)) {
+  static String displayPrice(
+    MySubscriptionModel sub, {
+    String? storePrice,
+    bool? isIOS,
+  }) {
+    // The local store's price only describes a plan billed by that store.
+    final bool sameStore =
+        isIOS == null || managedOnThisDevice(sub, isIOS: isIOS);
+    if (sub.isStoreManaged &&
+        sameStore &&
+        (storePrice?.isNotEmpty ?? false)) {
       return storePrice!;
     }
     return sub.formattedAmount;
@@ -59,8 +64,21 @@ class MySubscriptionController extends GetxController {
         productId != null && Get.isRegistered<SubscriptionController>()
         ? Get.find<SubscriptionController>().productFor(productId)?.price
         : null;
-    return displayPrice(sub, storePrice: storePrice);
+    return displayPrice(sub, storePrice: storePrice, isIOS: Platform.isIOS);
   }
+
+  /// The plan is billed by this device's store, so it can be changed here.
+  static bool managedOnThisDevice(
+    MySubscriptionModel sub, {
+    required bool isIOS,
+  }) => sub.provider == (isIOS ? 'apple' : 'google');
+
+  /// Where the plan is billed, for copy ("Managed in the App Store").
+  static String billedWhere(MySubscriptionModel sub) => switch (sub.provider) {
+    'apple' => 'the App Store',
+    'google' => 'Google Play',
+    _ => 'your original payment method',
+  };
 
   /// Store product id for the current plan (used for the Play deep link).
   static String? productIdFor(MySubscriptionModel? sub) {
@@ -102,8 +120,15 @@ class MySubscriptionController extends GetxController {
     if (_isOpeningStore.value) return;
     _isOpeningStore.value = true;
     try {
+      // The store that bills the plan, not this device's store (an App
+      // Store subscriber may be on Android).
+      final String? provider = subscription?.provider;
       final Uri uri = manageSubscriptionUri(
-        isIOS: Platform.isIOS,
+        isIOS: provider == 'apple'
+            ? true
+            : provider == 'google'
+            ? false
+            : Platform.isIOS,
         productId: productIdFor(subscription),
       );
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
@@ -114,30 +139,6 @@ class MySubscriptionController extends GetxController {
       SnackbarService.error(SubscriptionMessages.openStoreFailed);
     } finally {
       _isOpeningStore.value = false;
-    }
-  }
-
-  /// Legacy Stripe plans only. Never called for `apple` / `google`
-  /// (the server answers `STORE_CANCEL_REQUIRED`).
-  Future<void> cancelLegacySubscription() async {
-    final String? businessId = _status.businessId;
-    if (_isCancelling.value || businessId == null) return;
-    if (subscription?.isStoreManaged ?? true) return manageSubscription();
-    _isCancelling.value = true;
-    try {
-      await _service.cancelSubscription(businessId);
-    } catch (e) {
-      logSubscriptionError('cancel', e);
-      SnackbarService.error(
-        friendlySubscriptionError(
-          e,
-          fallback: SubscriptionMessages.cancelFailed,
-        ),
-      );
-    } finally {
-      _isCancelling.value = false;
-      // Don't clear locally — the server decides what remains.
-      await _status.reload();
     }
   }
 }

@@ -237,6 +237,43 @@ void main() {
       expect(s.enabled, isFalse);
     });
 
+    test('plan billed by another store is never switched here', () {
+      ({String label, bool enabled}) on(String provider, {required bool isIOS}) =>
+          planButtonState(
+            selectedName: 'Yearly',
+            selectedProductId: 'ui.neatboutique.jacobi.business.yearly',
+            selectedIsPaid: true,
+            current: sub(provider: provider),
+            isIOS: isIOS,
+          );
+      expect(on('apple', isIOS: false).label, 'Change it in the App Store');
+      expect(on('apple', isIOS: false).enabled, isFalse);
+      expect(on('google', isIOS: true).label, 'Change it in Google Play');
+      expect(on('stripe', isIOS: true).enabled, isFalse);
+      // Same store: a normal switch.
+      expect(on('apple', isIOS: true).label, 'Switch to Yearly');
+      expect(on('google', isIOS: false).enabled, isTrue);
+    });
+
+    test("another store's plan shows the server price, not this store's", () {
+      expect(
+        MySubscriptionController.displayPrice(
+          sub(provider: 'apple'),
+          storePrice: 'BDT 3,500',
+          isIOS: false,
+        ),
+        '\$29',
+      );
+      expect(
+        MySubscriptionController.displayPrice(
+          sub(provider: 'google'),
+          storePrice: '\$29.99',
+          isIOS: false,
+        ),
+        '\$29.99',
+      );
+    });
+
     test('free plan is not purchasable while subscribed', () {
       final ({String label, bool enabled}) s = planButtonState(
         selectedName: 'Free',

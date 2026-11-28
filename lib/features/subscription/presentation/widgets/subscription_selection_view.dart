@@ -25,6 +25,7 @@ import 'package:loci/shared/widgets/custom_button.dart';
   required MySubscriptionModel? current,
   String? scheduledProductId,
   bool storeAccountInUseElsewhere = false,
+  bool? isIOS,
 }) {
   if (selectedName == null) return (label: 'Choose a plan', enabled: false);
   // The device's Apple ID pays for another Loci account: no purchase from
@@ -41,6 +42,16 @@ import 'package:loci/shared/widgets/custom_button.dart';
     }
     if (!selectedIsPaid) {
       return (label: 'Included in your plan', enabled: false);
+    }
+    // Billed by another store (or outside the stores): buying here would
+    // start a second, separately billed subscription.
+    if (isIOS != null &&
+        !MySubscriptionController.managedOnThisDevice(current, isIOS: isIOS)) {
+      return switch (current.provider) {
+        'apple' => (label: 'Change it in the App Store', enabled: false),
+        'google' => (label: 'Change it in Google Play', enabled: false),
+        _ => (label: 'Contact support to change plan', enabled: false),
+      };
     }
     // Scheduled per the backend (pendingPlanId) or this device's store reply.
     if (selectedProductId != null &&
@@ -135,6 +146,7 @@ class SubscriptionSelectionView extends StatelessWidget {
                       price: MySubscriptionController.displayPrice(
                         current,
                         storePrice: controller.productFor(productId)?.price,
+                        isIOS: Platform.isIOS,
                       ),
                       onManage: _openMyPlan,
                     ),
@@ -187,6 +199,7 @@ class SubscriptionSelectionView extends StatelessWidget {
                   scheduledProductId: controller.scheduledSwitchProductId.value,
                   storeAccountInUseElsewhere:
                       controller.storeAccountInUseElsewhere.value,
+                  isIOS: Platform.isIOS,
                 );
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -199,7 +212,8 @@ class SubscriptionSelectionView extends StatelessWidget {
                               (plan.isPaid &&
                                   (controller.productFor(plan.productId) ==
                                           null ||
-                                      controller.isPurchasing.value))
+                                      controller.isPurchasing.value ||
+                                      controller.isRestoring.value))
                           ? null
                           : onContinue,
                       borderRadius: 16,

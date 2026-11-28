@@ -56,6 +56,22 @@ class SubscriptionDetailsScreen extends GetView<SubscriptionController> {
         Get.isRegistered<SubscriptionStatusController>()
         ? Get.find<SubscriptionStatusController>().subscription.value
         : null;
+    if (current != null &&
+        !MySubscriptionController.managedOnThisDevice(
+          current,
+          isIOS: Platform.isIOS,
+        )) {
+      // Defence in depth (the plans screen already blocks this): a purchase
+      // here would be a second subscription billed by another store.
+      await showSubscriptionInfo(context, (
+        title: 'Change your plan where you subscribed',
+        message:
+            'Your ${current.planName ?? 'current'} plan is billed through '
+            '${MySubscriptionController.billedWhere(current)}. Change or '
+            'cancel it there — buying here would charge you twice.',
+      ));
+      return;
+    }
     if (current != null) {
       final String? currentProduct = MySubscriptionController.productIdFor(
         current,

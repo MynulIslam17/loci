@@ -5,7 +5,6 @@ abstract final class SubscriptionErrorCodes {
   static const String purchasePending = 'PURCHASE_PENDING';
   static const String invalidPurchase = 'INVALID_PURCHASE';
   static const String retryableStoreError = 'RETRYABLE_STORE_ERROR';
-  static const String storeCancelRequired = 'STORE_CANCEL_REQUIRED';
   static const String subscriptionRequired = 'SUBSCRIPTION_REQUIRED';
   static const String insufficientSpotlightCredits =
       'INSUFFICIENT_SPOTLIGHT_CREDITS';
