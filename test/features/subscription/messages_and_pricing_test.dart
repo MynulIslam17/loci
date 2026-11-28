@@ -214,6 +214,29 @@ void main() {
       expect(s.enabled, isFalse);
     });
 
+    test('Apple ID owned by another Loci account blocks buying', () {
+      final ({String label, bool enabled}) s = planButtonState(
+        selectedName: 'Monthly',
+        selectedProductId: 'ui.neatboutique.jacobi.business.monthly',
+        selectedIsPaid: true,
+        current: null,
+        storeAccountInUseElsewhere: true,
+      );
+      expect(s.label, 'Apple ID used by another account');
+      expect(s.enabled, isFalse);
+    });
+
+    test('without a paid plan, Free is the current plan', () {
+      final ({String label, bool enabled}) s = planButtonState(
+        selectedName: 'Free',
+        selectedProductId: null,
+        selectedIsPaid: false,
+        current: null,
+      );
+      expect(s.label, 'Your current plan');
+      expect(s.enabled, isFalse);
+    });
+
     test('free plan is not purchasable while subscribed', () {
       final ({String label, bool enabled}) s = planButtonState(
         selectedName: 'Free',

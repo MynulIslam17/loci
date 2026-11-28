@@ -85,6 +85,38 @@ String scheduledSwitchMessage({
 ///
 /// Golden rule: the store says "a purchase happened"; only the backend says
 /// "this account has access". Nothing here unlocks a feature on its own.
+/// A Loci subscription the device's store account holds (iOS
+/// `Transaction.all`), with the Loci account token it was bought under.
+typedef DeviceSubscription = ({
+  String productId,
+  String? accountToken,
+  DateTime? expires,
+});
+
+/// True when the store account on this device has an active Loci
+/// subscription that was bought for a *different* Loci account (and none for
+/// this one). The store won't sell a second plan in the group and the
+/// backend would reject the transaction, so the purchase can't succeed.
+bool storeAccountOwnedElsewhere(
+  List<DeviceSubscription> subs, {
+  required String? accountToken,
+  required DateTime now,
+}) {
+  final String? mine = accountToken?.trim().toLowerCase();
+  if (mine == null || mine.isEmpty) return false;
+  bool elsewhere = false;
+  for (final DeviceSubscription s in subs) {
+    if (!LociIapProducts.all.contains(s.productId)) continue;
+    final DateTime? expires = s.expires;
+    if (expires == null || !expires.isAfter(now)) continue;
+    final String? owner = s.accountToken?.trim().toLowerCase();
+    if (owner == null || owner.isEmpty) continue;
+    if (owner == mine) return false;
+    elsewhere = true;
+  }
+  return elsewhere;
+}
+
 class SubscriptionController extends GetxController
     with WidgetsBindingObserver {
   SubscriptionController({
@@ -102,7 +134,9 @@ class SubscriptionController extends GetxController
     Future<List<PurchaseDetails>> Function()? unfinishedTransactions,
     DateTime Function()? clock,
     QueueStore? switchStore,
+    Future<List<DeviceSubscription>> Function()? deviceSubscriptions,
   }) : _serviceOverride = service,
+       _deviceSubscriptionsOverride = deviceSubscriptions,
        _switchStore = switchStore ?? SecureQueueStore(),
        _now = clock ?? DateTime.now,
        _unfinishedOverride = unfinishedTransactions,
@@ -131,7 +165,17 @@ class SubscriptionController extends GetxController
   final Future<List<PurchaseDetails>> Function()? _unfinishedOverride;
   final DateTime Function() _now;
   final QueueStore _switchStore;
+  final Future<List<DeviceSubscription>> Function()?
+  _deviceSubscriptionsOverride;
   bool _recovering = false;
+
+  /// The user tapped a plan during this visit to the plans screen (so a
+  /// late-loading current plan must not override their choice).
+  bool _userPicked = false;
+
+  /// The store account on this device already subscribes for another Loci
+  /// account (iOS). Shown on the plans screen before anyone taps Buy.
+  final RxBool storeAccountInUseElsewhere = false.obs;
 
   static const String _switchKey = 'loci.iap.scheduled_switch.v1';
 
@@ -207,17 +251,7 @@ class SubscriptionController extends GetxController
   void onInit() {
     super.onInit();
     plans.assignAll(StoreSubscriptionPlan.catalog);
-    selectedPlan.value = plans.firstWhere(
-      (StoreSubscriptionPlan plan) => plan.type == StorePlanType.monthly,
-    );
-    // A subscriber opening the plans starts on the plan they have now.
-    selectPlanForProduct(
-      MySubscriptionController.productIdFor(
-        Get.isRegistered<SubscriptionStatusController>()
-            ? Get.find<SubscriptionStatusController>().subscription.value
-            : null,
-      ),
-    );
+    _selectDefaultPlan();
     final InAppPurchase store = _store ?? InAppPurchase.instance;
     _iapService = IapService(
       config: const IapConfig(productIds: LociIapProducts.all),
@@ -239,6 +273,14 @@ class SubscriptionController extends GetxController
     if (session != null) {
       _subs.add(
         session.listen((_) {
+          // Nothing from the previous account may carry over: its plan
+          // choice, its errors, its store-ownership check.
+          storeAccountInUseElsewhere.value = false;
+          if (!isPurchasing.value && !_restoring) {
+            _userPicked = false;
+            _selectDefaultPlan();
+            clearMessages();
+          }
           scheduledSwitchProductId.value = null;
           unawaited(_loadScheduledSwitch());
           unawaited(processPendingQueue(ignoreBackoff: true));
@@ -333,6 +375,79 @@ class SubscriptionController extends GetxController
     return true;
   }
 
+  String? get _currentProductId => MySubscriptionController.productIdFor(
+    Get.isRegistered<SubscriptionStatusController>()
+        ? Get.find<SubscriptionStatusController>().subscription.value
+        : null,
+  );
+
+  /// The plan a visit starts on: the backend's current plan, else Monthly.
+  void _selectDefaultPlan() {
+    selectedPlan.value = plans.firstWhereOrNull(
+      (StoreSubscriptionPlan plan) => plan.type == StorePlanType.monthly,
+    );
+    selectPlanForProduct(_currentProductId);
+  }
+
+  /// Call when the plans screen opens: start clean on the current plan
+  /// (never on whatever was tapped last time) and re-check the store
+  /// account. Leaves an in-flight purchase/restore untouched.
+  void openPlans() {
+    if (isPurchasing.value || _restoring) return;
+    _userPicked = false;
+    _selectDefaultPlan();
+    clearMessages();
+    unawaited(checkStoreAccount());
+  }
+
+  /// The backend's current plan arrived/changed while the screen is open.
+  void syncSelectionWithCurrent() {
+    if (_userPicked || isPurchasing.value) return;
+    _selectDefaultPlan();
+  }
+
+  /// iOS only: does this device's Apple ID already subscribe for another
+  /// Loci account? Never throws; unknown → false (the backend still guards).
+  Future<bool> checkStoreAccount() async {
+    if (_platform != StorePlatform.apple) return false;
+    final String userId = _currentUserId() ?? '';
+    if (userId.isEmpty) return false;
+    try {
+      final String? token = await _accountToken(userId);
+      final List<DeviceSubscription> subs =
+          await (_deviceSubscriptionsOverride ?? _loadAppleSubscriptions)();
+      if (_currentUserId() != userId) return false; // account switched
+      final bool elsewhere = storeAccountOwnedElsewhere(
+        subs,
+        accountToken: token,
+        now: _now(),
+      );
+      storeAccountInUseElsewhere.value = elsewhere;
+      return elsewhere;
+    } catch (error) {
+      logSubscriptionError('store account check', error);
+      return false;
+    }
+  }
+
+  static Future<List<DeviceSubscription>> _loadAppleSubscriptions() async {
+    final List<SK2Transaction> all = await SK2Transaction.transactions();
+    DateTime? millis(String? v) {
+      final int? ms = int.tryParse(v ?? '');
+      return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+    }
+
+    return all
+        .map(
+          (SK2Transaction t) => (
+            productId: t.productId,
+            accountToken: t.appAccountToken,
+            expires: millis(t.expirationDate),
+          ),
+        )
+        .toList();
+  }
+
   /// Selects the catalog plan for [productId]; no-op when unknown.
   void selectPlanForProduct(String? productId) {
     if (productId == null) return;
@@ -345,6 +460,7 @@ class SubscriptionController extends GetxController
   }
 
   void selectPlan(StoreSubscriptionPlan plan) {
+    _userPicked = true;
     selectedPlan.value = plan;
     clearMessages();
   }
@@ -786,11 +902,19 @@ class SubscriptionController extends GetxController
 
     try {
       final String? token = await _accountToken(userId);
-      final bool started = await _iapService.purchase(
-        productId,
-        applicationUserName: token,
-      );
-      if (!started) _finishPurchase(PurchaseOutcome.failed);
+      // Don't open the store sheet for a purchase that can't succeed.
+      if (await checkStoreAccount()) {
+        errorMessage.value = SubscriptionMessages.storeAccountUsedElsewhere(
+          isIOS: true,
+        );
+        _finishPurchase(PurchaseOutcome.failed);
+      } else {
+        final bool started = await _iapService.purchase(
+          productId,
+          applicationUserName: token,
+        );
+        if (!started) _finishPurchase(PurchaseOutcome.failed);
+      }
     } catch (error) {
       logSubscriptionError('purchase', error);
       errorMessage.value = friendlySubscriptionError(
