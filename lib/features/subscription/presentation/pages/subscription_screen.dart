@@ -3,13 +3,45 @@ import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_controller.dart';
+import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
 import 'package:loci/features/subscription/presentation/pages/subscription_details_screen.dart';
 import 'package:loci/features/subscription/presentation/widgets/subscription_selection_view.dart';
 import 'package:loci/shared/widgets/adaptive_progress.dart';
 
 /// First page of the business subscription flow.
-class SubscriptionPlanScreen extends GetView<SubscriptionController> {
+///
+/// Every visit starts on the user's current plan (from the backend) with no
+/// leftover selection or error from an earlier visit or another account.
+class SubscriptionPlanScreen extends StatefulWidget {
   const SubscriptionPlanScreen({super.key});
+
+  @override
+  State<SubscriptionPlanScreen> createState() => _SubscriptionPlanScreenState();
+}
+
+class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
+  final SubscriptionController controller = Get.find<SubscriptionController>();
+  Worker? _currentPlanWorker;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.openPlans();
+    if (Get.isRegistered<SubscriptionStatusController>()) {
+      final SubscriptionStatusController status =
+          Get.find<SubscriptionStatusController>();
+      _currentPlanWorker = ever(
+        status.subscription,
+        (_) => controller.syncSelectionWithCurrent(),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _currentPlanWorker?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
