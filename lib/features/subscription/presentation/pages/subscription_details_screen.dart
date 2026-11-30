@@ -105,6 +105,9 @@ class SubscriptionDetailsScreen extends GetView<SubscriptionController> {
     debugPrint('[subscription] purchase outcome → ${outcome.name}');
     if (outcome == PurchaseOutcome.success) {
       Get.off<void>(() => const SubscriptionSuccessScreen());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => controller.markPurchaseStep('success screen shown', end: true),
+      );
       return;
     }
     final DialogCopy? copy = purchaseResultCopy(
@@ -199,25 +202,46 @@ class SubscriptionDetailsScreen extends GetView<SubscriptionController> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              CustomButton(
-                text: _isScheduled(iap, plan.productId)
-                    ? 'Switch scheduled'
-                    : plan.isPaid
-                    ? '${_hasActivePlan ? 'Switch' : 'Subscribe'} for '
-                          '${iap.productFor(plan.productId)?.price ?? 'unavailable'}'
-                    : 'Continue with Free',
-                isLoading: controller.isPurchasing.value,
-                // Pending / deferred / restore feedback.
-                onPressed:
-                    _isScheduled(iap, plan.productId) ||
-                        (plan.isPaid && iap.productFor(plan.productId) == null)
-                    ? null
-                    : () => _subscribe(context),
-                borderRadius: 16,
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 320),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (Widget child, Animation<double> a) =>
+                    FadeTransition(
+                      opacity: a,
+                      child: ScaleTransition(
+                        scale: Tween<double>(begin: .96, end: 1).animate(a),
+                        child: child,
+                      ),
+                    ),
+                child: iap.isActivating.value
+                    ? const ActivatingPlanBar(
+                        key: ValueKey<String>('activating'),
+                      )
+                    : CustomButton(
+                        key: const ValueKey<String>('purchase'),
+                        text: _isScheduled(iap, plan.productId)
+                            ? 'Switch scheduled'
+                            : plan.isPaid
+                            ? '${_hasActivePlan ? 'Switch' : 'Subscribe'} for '
+                                  '${iap.productFor(plan.productId)?.price ?? 'unavailable'}'
+                            : 'Continue with Free',
+                        isLoading: controller.isPurchasing.value,
+                        // Pending / deferred / restore feedback.
+                        onPressed:
+                            _isScheduled(iap, plan.productId) ||
+                                (plan.isPaid &&
+                                    iap.productFor(plan.productId) == null)
+                            ? null
+                            : () => _subscribe(context),
+                        borderRadius: 16,
+                      ),
               ),
               const SizedBox(height: 8),
               Text(
-                plan.isPaid
+                iap.isActivating.value
+                    ? 'Keep the app open — this only takes a moment.'
+                    : plan.isPaid
                     ? 'Billed by the App Store or Google Play.'
                     : 'No payment is required for the Free plan.',
                 textAlign: TextAlign.center,
@@ -235,6 +259,105 @@ class SubscriptionDetailsScreen extends GetView<SubscriptionController> {
                   textAlign: TextAlign.center,
                   style: AppTextStyle.textXs(color: colors.primary),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown in place of the purchase button once the store has accepted the
+/// payment, while the backend verifies it and activates the plan.
+class ActivatingPlanBar extends StatelessWidget {
+  const ActivatingPlanBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = context.colorScheme;
+    return Semantics(
+      liveRegion: true,
+      label: 'Payment received. Activating your plan.',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          height: 54,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: <Color>[
+                colors.primary.withValues(alpha: .14),
+                colors.primary.withValues(alpha: .06),
+              ],
+            ),
+            border: Border.all(color: colors.primary.withValues(alpha: .28)),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Stack(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: colors.primary.withValues(alpha: .16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Activating your plan…',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.textSm(
+                              color: colors.onSurface,
+                              weight: FontWeight.w600,
+                              height: 1.2,
+                            ),
+                          ),
+                          Text(
+                            'Payment received',
+                            maxLines: 1,
+                            style: AppTextStyle.textXs(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(
+                  minHeight: 2,
+                  color: colors.primary,
+                  backgroundColor: Colors.transparent,
+                ),
+              ),
             ],
           ),
         ),
