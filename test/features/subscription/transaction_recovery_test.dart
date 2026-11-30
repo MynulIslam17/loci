@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart'
     show SK2PurchaseDetails;
+import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/features/subscription/data/config/loci_iap_products.dart';
 import 'package:loci/features/subscription/data/models/apple_transaction.dart';
 import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
@@ -600,6 +601,9 @@ void main() {
           ..isLoading.value = false
           ..hasLoaded.value = true; // a later refresh failure keeps the plan
         expect(planStatusGate(s), PlanStatusGate.confirmed);
+        // Offline right now: paused even with a known plan.
+        expect(planStatusGate(s, offline: true), PlanStatusGate.offline);
+        expect(planStatusGate(null, offline: true), PlanStatusGate.confirmed);
       });
 
       testWidgets('status failed: retry shown, purchases disabled until it '
@@ -624,6 +628,50 @@ void main() {
         await tester.pump();
         expect(find.text("Couldn't load your current plan"), findsNothing);
         expect(find.text('Plan status unavailable'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('going offline with the plans open pauses purchases at '
+          'once; reconnecting reloads the plan', (WidgetTester tester) async {
+        final _FakeConnectivity connectivity = _FakeConnectivity();
+        Get.put<ConnectivityService>(connectivity);
+        connectivity.isAppReady.value = true;
+        service.subscriptionResult = paid('monthly');
+        final SubscriptionStatusController s = SubscriptionStatusController(
+          service,
+          canAccess: () => true,
+          observeLifecycle: false,
+        );
+        Get.put<SubscriptionStatusController>(s);
+        await s.reload();
+        build();
+        await openPlans(tester);
+        expect(find.text('Manage'), findsOneWidget);
+
+        connectivity
+          ..isOnline.value = false
+          ..isOffline.value = true;
+        await tester.pump();
+        expect(
+          find.text("Purchases are paused until you're back online."),
+          findsOneWidget,
+        );
+        expect(mainButton(tester, "You're offline").onPressed, isNull);
+        await tester.ensureVisible(find.text('Yearly').first);
+        await tester.tap(find.text('Yearly').first);
+        await tester.pump();
+        expect(mainButton(tester, "You're offline").onPressed, isNull);
+
+        final int callsBefore = service.statusCalls;
+        connectivity
+          ..isOnline.value = true
+          ..isOffline.value = false;
+        connectivity.reconnect.add(null);
+        await tester.pump();
+        await tester.pump();
+        expect(service.statusCalls, callsBefore + 1);
+        expect(find.text("You're offline"), findsNothing);
+        expect(find.text('Manage'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
@@ -858,3 +906,10 @@ void main() {
   });
 }
 
+/// Connectivity with a reconnect event the test can fire.
+class _FakeConnectivity extends ConnectivityService {
+  final StreamController<void> reconnect = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get onReconnect => reconnect.stream;
+}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
+import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_controller.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
@@ -25,6 +26,7 @@ class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
   final SubscriptionController controller = Get.find<SubscriptionController>();
   Worker? _currentPlanWorker;
   Worker? _statusLoadedWorker;
+  StreamSubscription<void>? _reconnectSub;
 
   @override
   void initState() {
@@ -54,6 +56,13 @@ class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
         status.hasLoaded,
         (_) => controller.syncSelectionWithCurrent(),
       );
+      // Back online while the plans are open: fetch the current plan again
+      // so the screen is right without reopening it.
+      if (Get.isRegistered<ConnectivityService>()) {
+        _reconnectSub = Get.find<ConnectivityService>().onReconnect.listen(
+          (_) => unawaited(status.reload(force: true)),
+        );
+      }
     }
   }
 
@@ -61,6 +70,7 @@ class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
   void dispose() {
     _currentPlanWorker?.dispose();
     _statusLoadedWorker?.dispose();
+    _reconnectSub?.cancel();
     super.dispose();
   }
 
