@@ -5,12 +5,26 @@ import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
 import 'package:loci/features/subscription/presentation/controllers/my_subscription_controller.dart';
+import 'package:loci/features/subscription/presentation/controllers/subscription_controller.dart';
 import 'package:loci/features/subscription/presentation/widgets/subscription_shimmer.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/adaptive_refresh.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
 import 'package:loci/shared/widgets/empty_state.dart';
 import 'package:loci/shared/widgets/error_state.dart';
+
+/// Notice for a plan change that starts at the next renewal. Pure for
+/// testing.
+String switchNoticeText(PendingPlanSwitch pending, {String? currentPlan}) {
+  final DateTime? at = pending.at;
+  final String keep = currentPlan == null || currentPlan.isEmpty
+      ? ''
+      : ' You keep $currentPlan until then.';
+  return at == null
+      ? 'Switching to ${pending.name} at your next renewal.$keep'
+      : 'Switching to ${pending.name} on '
+            '${DateFormat('MMM d, yyyy').format(at.toLocal())}.$keep';
+}
 
 /// "My Subscription" — surfaces the user's current plan, credit usage and
 /// billing period from `GET /subscriptions/my`.
@@ -41,6 +55,12 @@ class MySubscriptionScreen extends StatelessWidget {
         }
 
         final MySubscriptionModel? sub = controller.subscription;
+        // Server's pendingPlanName first, else the store's scheduled change
+        // recorded on this device (App Store downgrades / crossgrades).
+        final PendingPlanSwitch? pendingSwitch =
+            Get.isRegistered<SubscriptionController>()
+            ? Get.find<SubscriptionController>().pendingSwitchFor(sub)
+            : pendingPlanSwitch(sub);
         if (sub == null) {
           return AdaptiveRefresh(
             onRefresh: () => controller.fetchSubscription(isRefresh: true),
@@ -97,16 +117,15 @@ class MySubscriptionScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (!sub.cancelAtPeriodEnd &&
-                  (sub.pendingPlanName?.isNotEmpty ?? false)) ...[
+              if (pendingSwitch != null) ...[
                 _NoticeBanner(
                   icon: Icons.swap_horiz_rounded,
                   color: colorScheme.primary,
                   colorScheme: colorScheme,
-                  text: _formatDate(sub.currentPeriodEnd) == null
-                      ? 'Switching to ${sub.pendingPlanName} at your next renewal.'
-                      : 'Switching to ${sub.pendingPlanName} on '
-                            '${_formatDate(sub.currentPeriodEnd)}.',
+                  text: switchNoticeText(
+                    pendingSwitch,
+                    currentPlan: sub.planName,
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],

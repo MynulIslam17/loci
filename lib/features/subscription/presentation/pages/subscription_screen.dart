@@ -22,16 +22,27 @@ class SubscriptionPlanScreen extends StatefulWidget {
 class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
   final SubscriptionController controller = Get.find<SubscriptionController>();
   Worker? _currentPlanWorker;
+  Worker? _statusLoadedWorker;
 
   @override
   void initState() {
     super.initState();
-    controller.openPlans();
+    // openPlans() changes observables that other mounted Obx widgets read;
+    // doing that inside initState (mid-build) throws "setState() or
+    // markNeedsBuild() called during build". Run it right after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) controller.openPlans();
+    });
     if (Get.isRegistered<SubscriptionStatusController>()) {
       final SubscriptionStatusController status =
           Get.find<SubscriptionStatusController>();
       _currentPlanWorker = ever(
         status.subscription,
+        (_) => controller.syncSelectionWithCurrent(),
+      );
+      // A Free user's status can load without the plan value changing.
+      _statusLoadedWorker = ever(
+        status.hasLoaded,
         (_) => controller.syncSelectionWithCurrent(),
       );
     }
@@ -40,6 +51,7 @@ class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
   @override
   void dispose() {
     _currentPlanWorker?.dispose();
+    _statusLoadedWorker?.dispose();
     super.dispose();
   }
 
