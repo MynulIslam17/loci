@@ -67,6 +67,36 @@ import 'package:loci/shared/widgets/custom_button.dart';
   return (label: 'Continue with $selectedName', enabled: true);
 }
 
+/// Whether [plan]'s card shows the "Current plan" badge. Comes only from the
+/// server status, never from the selection: a paid plan when the backend
+/// says so; Free only once the status has loaded with no paid plan (an
+/// unknown or failed status marks nothing). Pure for testing.
+bool isCurrentPlanCard(
+  StoreSubscriptionPlan plan, {
+  required MySubscriptionModel? current,
+  required bool statusLoaded,
+}) {
+  if (current != null) {
+    final String? product = MySubscriptionController.productIdFor(current);
+    return product != null && plan.productId == product;
+  }
+  return statusLoaded && !plan.isPaid;
+}
+
+/// Badge for the plan a scheduled switch moves to ("Starts Dec 3"). Pure
+/// for testing.
+String? scheduledBadgeFor(
+  StoreSubscriptionPlan plan,
+  PendingPlanSwitch? pending,
+) {
+  if (pending == null || plan.productId == null) return null;
+  if (pending.productId != plan.productId) return null;
+  final DateTime? at = pending.at;
+  return at == null
+      ? 'Starts at renewal'
+      : 'Starts ${DateFormat('MMM d').format(at.toLocal())}';
+}
+
 class SubscriptionSelectionView extends StatelessWidget {
   const SubscriptionSelectionView({
     super.key,
@@ -143,6 +173,7 @@ class SubscriptionSelectionView extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 8),
                     child: CurrentPlanBanner(
                       subscription: current,
+                      pendingSwitch: controller.pendingSwitchFor(current),
                       price: MySubscriptionController.displayPrice(
                         current,
                         storePrice: controller.productFor(productId)?.price,
@@ -154,8 +185,12 @@ class SubscriptionSelectionView extends StatelessWidget {
                 }),
                 const SizedBox(height: 26),
                 Obx(() {
-                  final String? currentProduct =
-                      MySubscriptionController.productIdFor(_current);
+                  final MySubscriptionModel? current = _current;
+                  final bool statusLoaded =
+                      Get.isRegistered<SubscriptionStatusController>() &&
+                      Get.find<SubscriptionStatusController>().hasLoaded.value;
+                  final PendingPlanSwitch? pending = controller
+                      .pendingSwitchFor(current);
                   return Column(
                     children: controller.plans
                         .map(
@@ -169,9 +204,12 @@ class SubscriptionSelectionView extends StatelessWidget {
                               storePrice: controller
                                   .productFor(plan.productId)
                                   ?.price,
-                              isCurrent: currentProduct == null
-                                  ? !plan.isPaid
-                                  : plan.productId == currentProduct,
+                              isCurrent: isCurrentPlanCard(
+                                plan,
+                                current: current,
+                                statusLoaded: statusLoaded,
+                              ),
+                              scheduledLabel: scheduledBadgeFor(plan, pending),
                             ),
                           ),
                         )
@@ -196,7 +234,7 @@ class SubscriptionSelectionView extends StatelessWidget {
                   selectedProductId: plan?.productId,
                   selectedIsPaid: plan?.isPaid ?? false,
                   current: _current,
-                  scheduledProductId: controller.scheduledSwitchProductId.value,
+                  scheduledProductId: controller.upcomingSwitchProductId,
                   storeAccountInUseElsewhere:
                       controller.storeAccountInUseElsewhere.value,
                   isIOS: Platform.isIOS,
@@ -277,11 +315,15 @@ class CurrentPlanBanner extends StatelessWidget {
     required this.subscription,
     required this.price,
     required this.onManage,
+    this.pendingSwitch,
   });
 
   final MySubscriptionModel subscription;
   final String price;
   final VoidCallback onManage;
+
+  /// A plan change starting at the next renewal (server or this device).
+  final PendingPlanSwitch? pendingSwitch;
 
   static String? _date(String? iso) {
     final DateTime? parsed = iso == null ? null : DateTime.tryParse(iso);
@@ -291,13 +333,19 @@ class CurrentPlanBanner extends StatelessWidget {
   }
 
   /// Second line: renewal / end date, or a scheduled switch.
-  static String? detailFor(MySubscriptionModel sub) {
-    final String? pending = sub.pendingPlanName;
+  static String? detailFor(
+    MySubscriptionModel sub, {
+    PendingPlanSwitch? pendingSwitch,
+  }) {
     final String? end = _date(sub.currentPeriodEnd);
-    if (pending != null && pending.isNotEmpty) {
-      return end == null
-          ? 'Switching to $pending at renewal'
-          : 'Switching to $pending on $end';
+    final PendingPlanSwitch? pending = pendingSwitch ?? pendingPlanSwitch(sub);
+    if (pending != null) {
+      final String? on = pending.at == null
+          ? end
+          : DateFormat('MMM d, yyyy').format(pending.at!.toLocal());
+      return on == null
+          ? 'Switching to ${pending.name} at renewal'
+          : 'Switching to ${pending.name} on $on';
     }
     if (sub.cancelAtPeriodEnd) {
       final String? ends = _date(sub.accessEndsAt);
@@ -313,7 +361,10 @@ class CurrentPlanBanner extends StatelessWidget {
     final String name = subscription.planName?.isNotEmpty == true
         ? subscription.planName!
         : 'Loci Business';
-    final String? detail = detailFor(subscription);
+    final String? detail = detailFor(
+      subscription,
+      pendingSwitch: pendingSwitch,
+    );
     return Material(
       key: const Key('current_plan_banner'),
       color: colors.primary.withValues(alpha: 0.08),

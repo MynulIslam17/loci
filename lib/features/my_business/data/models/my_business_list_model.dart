@@ -31,6 +31,10 @@ class BusinessModel {
   final String? location;
   final List<String> photos;
 
+  /// Owner's user id (`owner` may be populated or a bare id). Null when the
+  /// response doesn't include it.
+  final String? ownerId;
+
   BusinessModel({
     required this.id,
     required this.name,
@@ -39,7 +43,14 @@ class BusinessModel {
     this.logo,
     this.location,
     this.photos = const [],
+    this.ownerId,
   });
+
+  static String? _ownerIdOf(Object? owner) {
+    final Object? id = owner is Map ? (owner['_id'] ?? owner['id']) : owner;
+    final String? value = id?.toString();
+    return value == null || value.isEmpty ? null : value;
+  }
 
   factory BusinessModel.fromJson(Map<String, dynamic> json) {
     return BusinessModel(
@@ -52,6 +63,7 @@ class BusinessModel {
       photos: json['photos'] != null
           ? List<String>.from(json['photos'])
           : const [],
+      ownerId: _ownerIdOf(json['owner']),
     );
   }
 
@@ -72,6 +84,7 @@ class BusinessModel {
       logo: logo ?? this.logo,
       location: location ?? this.location,
       photos: photos ?? this.photos,
+      ownerId: ownerId,
     );
   }
 }

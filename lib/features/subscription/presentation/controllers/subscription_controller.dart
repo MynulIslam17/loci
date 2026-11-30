@@ -14,6 +14,8 @@ import 'package:in_app_purchase_storekit/store_kit_2_wrappers.dart'
     show SK2Transaction;
 import 'package:loci/core/iap/iap.dart';
 import 'package:loci/features/subscription/data/config/loci_iap_products.dart';
+import 'package:loci/features/subscription/data/models/apple_transaction.dart';
+import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
 import 'package:loci/features/subscription/data/models/purchase_evidence.dart';
 import 'package:loci/features/subscription/data/models/store_subscription_plan.dart';
 import 'package:loci/features/subscription/data/models/verify_result.dart';
@@ -115,6 +117,40 @@ bool storeAccountOwnedElsewhere(
     elsewhere = true;
   }
   return elsewhere;
+}
+
+/// A plan change that starts at the next renewal.
+typedef PendingPlanSwitch = ({String name, String? productId, DateTime? at});
+
+/// The plan change waiting for [current]'s next renewal, if any. The
+/// backend's `pendingPlanName` wins; otherwise the switch the store reported
+/// on this device ([localProductId], starting [localAt]). Nothing while the
+/// plan is cancelled, or once the switch has taken effect. Pure for testing.
+PendingPlanSwitch? pendingPlanSwitch(
+  MySubscriptionModel? current, {
+  String? localProductId,
+  DateTime? localAt,
+}) {
+  if (current == null || current.cancelAtPeriodEnd) return null;
+  final DateTime? periodEnd = DateTime.tryParse(current.currentPeriodEnd ?? '');
+  final String? serverName = current.pendingPlanName;
+  if (serverName != null && serverName.isNotEmpty) {
+    return (
+      name: serverName,
+      productId: MySubscriptionController.pendingProductIdFor(current),
+      at: periodEnd,
+    );
+  }
+  if (localProductId == null ||
+      localProductId == MySubscriptionController.productIdFor(current)) {
+    return null;
+  }
+  String? name;
+  for (final StoreSubscriptionPlan plan in StoreSubscriptionPlan.catalog) {
+    if (plan.productId == localProductId) name = plan.name;
+  }
+  if (name == null) return null;
+  return (name: name, productId: localProductId, at: localAt ?? periodEnd);
 }
 
 class SubscriptionController extends GetxController
@@ -235,8 +271,29 @@ class SubscriptionController extends GetxController
   /// shows "Switch scheduled". Buying it again is blocked until it starts.
   final RxnString scheduledSwitchProductId = RxnString();
 
+  /// When [scheduledSwitchProductId] starts (the current period's end).
+  final Rxn<DateTime> scheduledSwitchAt = Rxn<DateTime>();
+
+  /// The switch to show for [current] (server first, then this device).
+  PendingPlanSwitch? pendingSwitchFor(MySubscriptionModel? current) =>
+      pendingPlanSwitch(
+        current,
+        localProductId: upcomingSwitchProductId,
+        localAt: scheduledSwitchAt.value,
+      );
+
   bool isSwitchScheduled(String? productId) =>
-      productId != null && scheduledSwitchProductId.value == productId;
+      productId != null && upcomingSwitchProductId == productId;
+
+  /// This device's scheduled switch while it is still ahead. Once its start
+  /// time has passed it has either taken effect or been replaced, so it is
+  /// no longer "scheduled" (same rule as [_loadScheduledSwitch]).
+  String? get upcomingSwitchProductId {
+    final String? productId = scheduledSwitchProductId.value;
+    final DateTime? at = scheduledSwitchAt.value;
+    if (productId == null || (at != null && !at.isAfter(_now()))) return null;
+    return productId;
+  }
   final RxnString errorMessage = RxnString();
 
   /// Neutral feedback (pending, deferred activation, restore result).
@@ -282,12 +339,14 @@ class SubscriptionController extends GetxController
           // Nothing from the previous account may carry over: its plan
           // choice, its errors, its store-ownership check.
           storeAccountInUseElsewhere.value = false;
+          _forgetSubscriptionAnswers();
           if (!isPurchasing.value && !_restoring) {
             _userPicked = false;
             _selectDefaultPlan();
             clearMessages();
           }
           scheduledSwitchProductId.value = null;
+          scheduledSwitchAt.value = null;
           unawaited(_loadScheduledSwitch());
           unawaited(processPendingQueue(ignoreBackoff: true));
           unawaited(recoverUnfinishedTransactions());
@@ -339,6 +398,11 @@ class SubscriptionController extends GetxController
     try {
       final List<PurchaseDetails> unfinished = await loader();
       if (unfinished.isEmpty) return;
+      if (_platform == StorePlatform.apple) {
+        // Same snapshot picks each subscription's newest transaction.
+        _unfinishedSnapshot = Future<List<PurchaseDetails>>.value(unfinished);
+        _unfinishedSnapshotAt = _now();
+      }
       // Only this account's transactions: another account's stay open for
       // it (verifying them here would be rejected — or worse, on Android,
       // acknowledged for the wrong account).
@@ -436,12 +500,34 @@ class SubscriptionController extends GetxController
         : null,
   );
 
-  /// The plan a visit starts on: the backend's current plan, else Monthly.
+  /// The plan a visit starts on: the user's current plan, highlighted —
+  /// the backend's paid plan, or Free once the status has loaded with no
+  /// paid plan. An unknown status (not loaded / failed) preselects nothing
+  /// rather than guess.
   void _selectDefaultPlan() {
-    selectedPlan.value = plans.firstWhereOrNull(
-      (StoreSubscriptionPlan plan) => plan.type == StorePlanType.monthly,
-    );
-    selectPlanForProduct(_currentProductId);
+    // Assign once: a null step in between would notify listeners twice.
+    selectedPlan.value = _defaultPlan();
+  }
+
+  StoreSubscriptionPlan? _defaultPlan() {
+    final String? productId = _currentProductId;
+    if (productId != null) {
+      return plans.firstWhereOrNull(
+        (StoreSubscriptionPlan plan) => plan.productId == productId,
+      );
+    }
+    final SubscriptionStatusController? status =
+        Get.isRegistered<SubscriptionStatusController>()
+        ? Get.find<SubscriptionStatusController>()
+        : null;
+    if (status != null &&
+        status.hasLoaded.value &&
+        status.subscription.value == null) {
+      return plans.firstWhereOrNull(
+        (StoreSubscriptionPlan plan) => !plan.isPaid,
+      );
+    }
+    return null;
   }
 
   /// Call when the plans screen opens: start clean on the current plan
@@ -624,6 +710,17 @@ class SubscriptionController extends GetxController
       );
     }
 
+    // A StoreKit transaction nobody on screen is waiting for (renewal,
+    // launch-time redelivery, recovery): answer per subscription, silently.
+    final AppleTransactionInfo? info = platform == StorePlatform.apple
+        ? AppleTransactionInfo.of(purchase)
+        : null;
+    if (info != null &&
+        purchase.status == PurchaseStatus.purchased &&
+        !_isPurchaseReply(purchase, purchase.productID)) {
+      return _verifyInBackground(userId, purchase, info);
+    }
+
     // Survive crash / restart between purchase and verify.
     await _queue.save(userId, body);
     final VerifyResult result = await _verifyBody(userId, body);
@@ -633,6 +730,27 @@ class SubscriptionController extends GetxController
     if (result.kind != VerifyResultKind.success) {
       logSubscriptionError('verify ${result.kind.name}', result.message);
     }
+    // A redelivery of this transaction (resume-time recovery, the updates
+    // listener) reuses the answer instead of asking again.
+    final String? subscription = info?.subscriptionKey;
+    if (info != null &&
+        subscription != null &&
+        !info.revoked &&
+        result.isDefinitive &&
+        _currentUserId() == userId) {
+      _subscriptionAnswers['$userId|$subscription'] = (
+        transactionId: info.transactionId,
+        result: result,
+        at: _now(),
+      );
+    }
+    return _toVerificationResult(purchase, result);
+  }
+
+  IapVerificationResult _toVerificationResult(
+    PurchaseDetails purchase,
+    VerifyResult result,
+  ) {
     return IapVerificationResult(
       _toIapVerification(result.kind),
       // Backend text is shown only when it's written for users; JWS /
@@ -646,6 +764,167 @@ class SubscriptionController extends GetxController
             )
           : null,
     );
+  }
+
+  // ── Background transactions (per subscription) ───────────────────────────
+
+  /// How long a definitive backend answer for a subscription's newest
+  /// transaction is reused for its older, superseded transactions.
+  static const Duration _subscriptionAnswerTtl = Duration(minutes: 10);
+
+  /// A pending / retryable answer only covers the burst it came from (the
+  /// other transactions of the same launch or recovery pass); the next
+  /// launch, resume or reconnect asks the backend again.
+  static const Duration _openAnswerTtl = Duration(seconds: 5);
+
+  /// How long one `Transaction.unfinished` snapshot serves a burst of
+  /// launch-time redeliveries.
+  static const Duration _unfinishedSnapshotTtl = Duration(seconds: 30);
+
+  /// `user|originalTransactionId|environment` → the definitive answer for the
+  /// newest transaction of that subscription.
+  final Map<String, ({String transactionId, VerifyResult result, DateTime at})>
+  _subscriptionAnswers =
+      <String, ({String transactionId, VerifyResult result, DateTime at})>{};
+
+  /// One verification per subscription at a time.
+  final Map<String, Future<VerifyResult>> _subscriptionInFlight =
+      <String, Future<VerifyResult>>{};
+
+  Future<List<PurchaseDetails>>? _unfinishedSnapshot;
+  DateTime? _unfinishedSnapshotAt;
+
+  /// Unfinished StoreKit transactions, shared by a burst of callers. Never
+  /// throws: no snapshot simply means "no other candidates".
+  Future<List<PurchaseDetails>> _unfinishedCandidates() {
+    final DateTime now = _now();
+    final DateTime? at = _unfinishedSnapshotAt;
+    final Future<List<PurchaseDetails>>? cached = _unfinishedSnapshot;
+    if (cached != null &&
+        at != null &&
+        now.difference(at).abs() < _unfinishedSnapshotTtl) {
+      return cached;
+    }
+    final Future<List<PurchaseDetails>> Function() loader =
+        _unfinishedOverride ?? _loadUnfinishedApple;
+    _unfinishedSnapshotAt = now;
+    return _unfinishedSnapshot = Future<List<PurchaseDetails>>(
+      loader,
+    ).catchError((Object _) => <PurchaseDetails>[]);
+  }
+
+  void _forgetSubscriptionAnswers() {
+    _subscriptionAnswers.clear();
+    _unfinishedSnapshot = null;
+    _unfinishedSnapshotAt = null;
+  }
+
+  /// Background Apple transaction: verify only the newest transaction of its
+  /// subscription (grouped by original transaction id + environment). Older,
+  /// superseded transactions are finished only once the backend has given a
+  /// definitive answer for that newest one; pending / retryable answers keep
+  /// every transaction open. Refunds are never folded into another answer.
+  Future<IapVerificationResult> _verifyInBackground(
+    String userId,
+    PurchaseDetails purchase,
+    AppleTransactionInfo info,
+  ) async {
+    // Another Loci account's transaction stays open for that account.
+    final String? owner = accountTokenOf(purchase);
+    if (owner != null && owner.isNotEmpty) {
+      final String? mine = await _accountToken(userId);
+      if (mine == null || !sameAccountToken(owner, mine)) {
+        return const IapVerificationResult(IapVerification.retryLater);
+      }
+    }
+    if (_currentUserId() != userId) {
+      return const IapVerificationResult(IapVerification.retryLater);
+    }
+
+    final String? subscription = info.subscriptionKey;
+    final PurchaseDetails latest = subscription == null || info.revoked
+        ? purchase
+        : latestOfSubscription(purchase, info, await _unfinishedCandidates());
+    final AppleTransactionInfo latestInfo =
+        AppleTransactionInfo.of(latest) ?? info;
+    final String key = '$userId|${subscription ?? 'tx:${info.transactionId}'}';
+
+    final VerifyResult result = await _verifySubscriptionLatest(
+      userId,
+      key,
+      latest,
+      latestInfo,
+    );
+    final bool superseded = latestInfo.transactionId != info.transactionId;
+    if (kDebugMode) {
+      debugPrint(
+        superseded
+            ? '[subscription] background tx=${info.transactionId} superseded '
+                  'by tx=${latestInfo.transactionId} → ${result.kind.name}'
+            : '[subscription] background verify → ${result.kind.name}',
+      );
+    }
+    if (result.kind != VerifyResultKind.success) {
+      logSubscriptionError(
+        'background verify ${result.kind.name}',
+        result.message,
+      );
+    }
+    return _toVerificationResult(purchase, result);
+  }
+
+  /// Verifies the newest transaction of a subscription once: concurrent
+  /// callers share the request; a definitive answer is reused for
+  /// [_subscriptionAnswerTtl] while that transaction is still the newest.
+  Future<VerifyResult> _verifySubscriptionLatest(
+    String userId,
+    String key,
+    PurchaseDetails latest,
+    AppleTransactionInfo latestInfo,
+  ) {
+    final ({String transactionId, VerifyResult result, DateTime at})? known =
+        _subscriptionAnswers[key];
+    if (known != null &&
+        known.transactionId == latestInfo.transactionId &&
+        _now().difference(known.at).abs() <
+            (known.result.isDefinitive
+                ? _subscriptionAnswerTtl
+                : _openAnswerTtl)) {
+      return Future<VerifyResult>.value(known.result);
+    }
+    final Future<VerifyResult>? running = _subscriptionInFlight[key];
+    if (running != null) return running;
+
+    final Future<VerifyResult> request = () async {
+      final Map<String, dynamic> body = buildVerifyBody(
+        latest,
+        platform: StorePlatform.apple,
+      );
+      if (!hasVerifiableEvidence(body)) {
+        return const VerifyResult(
+          VerifyResultKind.invalid,
+          message: SubscriptionMessages.purchaseUnverified,
+        );
+      }
+      await _queue.save(userId, body);
+      final VerifyResult result = await _verifyBody(userId, body);
+      // An answer for a previous account is never reused for a new one.
+      if (_currentUserId() == userId) {
+        _subscriptionAnswers[key] = (
+          transactionId: latestInfo.transactionId,
+          result: result,
+          at: _now(),
+        );
+      }
+      return result;
+    }();
+    _subscriptionInFlight[key] = request;
+    request.whenComplete(() {
+      if (identical(_subscriptionInFlight[key], request)) {
+        _subscriptionInFlight.remove(key);
+      }
+    }).ignore();
+    return request;
   }
 
   /// Sends one body and updates the queue per spec §5. Refreshes status after
@@ -756,54 +1035,65 @@ class SubscriptionController extends GetxController
             infoMessage.value = SubscriptionMessages.awaitingApproval;
           });
         }
+      // Verification outcomes reach the UI only when they answer the
+      // purchase on screen or a Restore in progress. Everything else
+      // (renewals, launch-time redelivery, recovery) is silent: the status
+      // refresh after a `200` is all the app needs.
       case IapEventType.verificationStarted:
-        if (_restoring) {
+        if (_isRestoreEvent(event)) {
           _restoreInFlight++;
           _restoreQuietTimer?.cancel();
         }
       case IapEventType.purchaseCompleted:
       case IapEventType.purchaseRestored:
-        _restoreVerificationDone();
-        if (_restoring) _restoredOk++;
-        final String? switchMessage = _scheduledSwitchMessageFor(event);
-        if (switchMessage != null) {
-          infoMessage.value = switchMessage;
-          _rememberScheduledSwitch(_pendingProductId, _expiresOf(event));
-          _finishPurchase(PurchaseOutcome.scheduled);
-        } else {
-          _finishPurchase(PurchaseOutcome.success, productId: event.productId);
+        final bool restore = _isRestoreEvent(event);
+        if (restore) {
+          _restoreVerificationDone();
+          _restoredOk++;
         }
-        if (_restoring) _bumpRestoreQuietTimer();
+        if (_isPurchaseReply(event.purchase, event.productId)) {
+          final String? switchMessage = _scheduledSwitchMessageFor(event);
+          if (switchMessage != null) {
+            infoMessage.value = switchMessage;
+            _rememberScheduledSwitch(_pendingProductId, _expiresOf(event));
+            _finishPurchase(PurchaseOutcome.scheduled);
+          } else {
+            // A new plan replaces whatever the store had scheduled.
+            _forgetScheduledSwitch();
+            _finishPurchase(PurchaseOutcome.success);
+          }
+        }
+        if (restore) _bumpRestoreQuietTimer();
       case IapEventType.verificationPending:
-        _restoreVerificationDone();
-        _setInfoIfCurrent(
-          event.productId,
-          'Your payment is pending. We\'ll activate your plan as soon as it completes.',
-        );
-        _finishPurchase(PurchaseOutcome.pending, productId: event.productId);
-        if (_restoring) _bumpRestoreQuietTimer();
-      case IapEventType.verificationDeferred:
-        _restoreVerificationDone();
-        final bool existingReply = _isExistingSubscriptionReply(event);
-        if (existingReply) {
-          infoMessage.value = 'We\'ll finish activating your plan shortly.';
-        } else {
-          _setInfoIfCurrent(
-            event.productId,
-            'We\'ll finish activating your plan shortly.',
-          );
+        final bool restore = _isRestoreEvent(event);
+        if (restore) _restoreVerificationDone();
+        final bool reply = _isPurchaseReply(event.purchase, event.productId);
+        if (reply || restore) {
+          infoMessage.value =
+              'Your payment is pending. We\'ll activate your plan as soon as it completes.';
         }
-        _finishPurchase(
-          PurchaseOutcome.deferred,
-          productId: existingReply ? null : event.productId,
-        );
-        if (_restoring) _bumpRestoreQuietTimer();
+        if (reply) _finishPurchase(PurchaseOutcome.pending);
+        if (restore) _bumpRestoreQuietTimer();
+      case IapEventType.verificationDeferred:
+        final bool restore = _isRestoreEvent(event);
+        if (restore) _restoreVerificationDone();
+        final bool reply = _isPurchaseReply(event.purchase, event.productId);
+        if (reply || restore) {
+          infoMessage.value = 'We\'ll finish activating your plan shortly.';
+        }
+        if (reply) _finishPurchase(PurchaseOutcome.deferred);
+        if (restore) _bumpRestoreQuietTimer();
       case IapEventType.verificationFailed:
-        _restoreVerificationDone();
-        final bool existingReply = _isExistingSubscriptionReply(event);
+        final bool restore = _isRestoreEvent(event);
+        if (restore) _restoreVerificationDone();
+        final bool reply = _isPurchaseReply(event.purchase, event.productId);
+        if (!reply && !restore) {
+          logSubscriptionError('background verify rejected', event.message);
+          break;
+        }
         String message =
             event.message ?? SubscriptionMessages.purchaseUnverified;
-        if (existingReply &&
+        if (_isExistingSubscriptionReply(event.purchase, event.productId) &&
             RegExp(
               r'(another|different).*account',
               caseSensitive: false,
@@ -812,17 +1102,12 @@ class SubscriptionController extends GetxController
             isIOS: _platform == StorePlatform.apple,
           );
         }
-        if (_restoring) {
+        errorMessage.value = message;
+        if (restore) {
           _restoreError = message;
           _bumpRestoreQuietTimer();
         }
-        if (_isCurrent(event.productId) || _restoring || existingReply) {
-          errorMessage.value = message;
-        }
-        _finishPurchase(
-          PurchaseOutcome.failed,
-          productId: existingReply ? null : event.productId,
-        );
+        if (reply) _finishPurchase(PurchaseOutcome.failed);
       case IapEventType.purchaseCanceled:
         _finishPurchase(PurchaseOutcome.cancelled, productId: event.productId);
       case IapEventType.purchaseFailed:
@@ -858,7 +1143,7 @@ class SubscriptionController extends GetxController
     final String? pending = _pendingProductId;
     if (event.type != IapEventType.purchaseCompleted ||
         pending == null ||
-        !_isExistingSubscriptionReply(event)) {
+        !_isExistingSubscriptionReply(event.purchase, event.productId)) {
       return null;
     }
     final Map<String, dynamic>? payload = jwsPayload(
@@ -880,18 +1165,26 @@ class SubscriptionController extends GetxController
   /// for "You're currently subscribed" and for scheduled plan changes.
   /// Whatever the backend says about that transaction is the answer to the
   /// current purchase; waiting for the requested product would only time out.
-  bool _isExistingSubscriptionReply(IapEvent event) {
+  ///
+  /// Only a subscription that is still running can be "the existing one":
+  /// an expired or refunded historical transaction (e.g. old sandbox
+  /// renewals redelivered at launch) is never the store's reply.
+  bool _isExistingSubscriptionReply(
+    PurchaseDetails? purchase,
+    String? productId,
+  ) {
     final String? pending = _pendingProductId;
-    final PurchaseDetails? purchase = event.purchase;
     final DateTime? startedAt = _purchaseStartedAt;
     if (pending == null ||
         purchase == null ||
         startedAt == null ||
         _recoveredIds.contains(purchase.purchaseID) ||
-        event.productId == pending ||
-        !LociIapProducts.all.contains(event.productId)) {
+        productId == pending ||
+        !LociIapProducts.all.contains(productId)) {
       return false;
     }
+    final AppleTransactionInfo? info = AppleTransactionInfo.of(purchase);
+    if (info != null && !info.isActiveAt(_now())) return false;
     final Map<String, dynamic>? payload = jwsPayload(
       purchase.verificationData.serverVerificationData,
     );
@@ -916,6 +1209,7 @@ class SubscriptionController extends GetxController
 
   void _rememberScheduledSwitch(String? productId, DateTime? until) {
     scheduledSwitchProductId.value = productId;
+    scheduledSwitchAt.value = until;
     final String? user = _currentUserId();
     if (productId == null || user == null) return;
     // Without an expiry, fall back to the longest monthly period.
@@ -934,6 +1228,17 @@ class SubscriptionController extends GetxController
     );
   }
 
+  void _forgetScheduledSwitch() {
+    if (scheduledSwitchProductId.value == null) return;
+    scheduledSwitchProductId.value = null;
+    scheduledSwitchAt.value = null;
+    unawaited(
+      _switchStore
+          .delete(_switchKey)
+          .catchError((Object e) => logSubscriptionError('clear switch', e)),
+    );
+  }
+
   /// Restores a store-scheduled plan change for the signed-in account; a
   /// record for another account or a past period is dropped.
   Future<void> _loadScheduledSwitch() async {
@@ -949,7 +1254,10 @@ class SubscriptionController extends GetxController
         await _switchStore.delete(_switchKey);
         return;
       }
-      scheduledSwitchProductId.value ??= product;
+      if (scheduledSwitchProductId.value == null) {
+        scheduledSwitchProductId.value = product;
+        scheduledSwitchAt.value = until;
+      }
     } catch (e) {
       logSubscriptionError('load switch', e);
     }
@@ -965,9 +1273,39 @@ class SubscriptionController extends GetxController
   bool _isCurrent(String? productId) =>
       _pendingProductId != null && productId == _pendingProductId;
 
-  void _setInfoIfCurrent(String? productId, String message) {
-    if (_isCurrent(productId) || _restoring) infoMessage.value = message;
+  /// True when [purchase] is the store's answer to the purchase the user
+  /// started — the only transaction allowed to end it or show its result.
+  ///
+  /// Same product: a brand-new transaction (bought after the purchase
+  /// started) or the still-running subscription. An expired or refunded
+  /// historical renewal of the same product never qualifies, so it can't
+  /// fail a new purchase. Another product: see
+  /// [_isExistingSubscriptionReply]. Without a StoreKit 2 payload (Google
+  /// Play, store errors/cancellations) the product id decides, as before.
+  bool _isPurchaseReply(PurchaseDetails? purchase, String? productId) {
+    if (_pendingProductId == null || purchase == null) return false;
+    if (productId != _pendingProductId) {
+      return _isExistingSubscriptionReply(purchase, productId);
+    }
+    // Same product: recovery may pick up the very transaction being bought
+    // (the app resumes when Apple's sheet closes, before it is finished), so
+    // being "recovered" doesn't disqualify it — its dates do.
+    final AppleTransactionInfo? info = AppleTransactionInfo.of(purchase);
+    if (info == null) return true;
+    if (info.revoked) return false;
+    final DateTime? startedAt = _purchaseStartedAt;
+    final DateTime? bought = info.purchaseDate;
+    final bool boughtNow =
+        startedAt != null &&
+        bought != null &&
+        !bought.isBefore(startedAt.subtract(const Duration(seconds: 5)));
+    return boughtNow || info.isActiveAt(_now());
   }
+
+  /// A restored transaction while Restore Purchases is running. Renewals and
+  /// redeliveries that happen to arrive during a restore don't count.
+  bool _isRestoreEvent(IapEvent event) =>
+      _restoring && event.purchase?.status == PurchaseStatus.restored;
 
   // ── Purchase ─────────────────────────────────────────────────────────────
 
