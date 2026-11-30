@@ -19,6 +19,37 @@ String subscriptionRouteFor(SubscriptionStatusController? status) =>
 /// can use it — members see it locked until a business claim is approved.
 bool subscriptionLocked(AuthController auth) => !auth.canAccessSubscription;
 
+/// Badge next to the drawer's Subscription entry.
+enum SubscriptionBadge {
+  /// Member: the existing lock icon.
+  locked,
+
+  /// Owner with no paid plan (server says Free).
+  upgrade,
+
+  /// Owner with a paid plan the server confirms.
+  pro,
+
+  /// Plan not known yet (loading, failed, just switched account).
+  none,
+}
+
+/// Reads the app-wide [SubscriptionStatusController] only — no request of
+/// its own. It follows that controller, which already reloads after login /
+/// account switch, purchase or restore, and on app resume (renewal, expiry,
+/// cancellation). A failed refresh keeps the last known plan, as everywhere
+/// else. Pure for testing.
+SubscriptionBadge subscriptionBadgeFor({
+  required bool locked,
+  required SubscriptionStatusController? status,
+}) {
+  if (locked) return SubscriptionBadge.locked;
+  if (status == null || !status.hasLoaded.value) return SubscriptionBadge.none;
+  return status.subscription.value != null
+      ? SubscriptionBadge.pro
+      : SubscriptionBadge.upgrade;
+}
+
 /// Copy for the locked state (members).
 const String subscriptionLockedTitle = 'Unlock Loci Business';
 const String subscriptionLockedMessage =

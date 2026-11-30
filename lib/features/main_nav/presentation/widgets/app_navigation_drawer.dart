@@ -7,6 +7,7 @@ import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/main_nav/presentation/controllers/nav_controller.dart';
+import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
 import 'package:loci/features/subscription/presentation/subscription_entry.dart';
 import 'package:loci/features/raffles/presentation/pages/active_raffles_screen.dart';
 import 'package:loci/features/routes/presentation/pages/explore_routes_screen.dart';
@@ -227,10 +228,16 @@ class AppNavigationDrawer extends StatelessWidget {
   Widget _buildTile(BuildContext context, Map<String, dynamic> item) {
     final isSubscription = item['title'] == 'Subscription';
     if (isSubscription) {
-      // Reactive: unlocks the moment the role becomes business_owner.
+      // Reactive: unlocks the moment the role becomes business_owner, and
+      // the badge follows the server-side plan (no request of its own).
       return Obx(() {
-        final bool locked = subscriptionLocked(Get.find<AuthController>());
-        return _buildTileBody(context, item, subscriptionLocked: locked);
+        final SubscriptionBadge badge = subscriptionBadgeFor(
+          locked: subscriptionLocked(Get.find<AuthController>()),
+          status: Get.isRegistered<SubscriptionStatusController>()
+              ? Get.find<SubscriptionStatusController>()
+              : null,
+        );
+        return _buildTileBody(context, item, subscriptionBadge: badge);
       });
     }
     return _buildTileBody(context, item);
@@ -239,12 +246,11 @@ class AppNavigationDrawer extends StatelessWidget {
   Widget _buildTileBody(
     BuildContext context,
     Map<String, dynamic> item, {
-    bool? subscriptionLocked,
+    SubscriptionBadge? subscriptionBadge,
   }) {
     final colors = context.colorScheme;
     final isDanger = item['isDanger'] ?? false;
-    final bool isSubscription = subscriptionLocked != null;
-    final bool locked = subscriptionLocked ?? false;
+    final bool locked = subscriptionBadge == SubscriptionBadge.locked;
     final Color textColor = isDanger
         ? Colors.red
         : locked
@@ -298,7 +304,8 @@ class AppNavigationDrawer extends StatelessWidget {
                 ),
               ),
 
-              /// Locked for members; Pro / Crown badge for owners.
+              /// Locked for members; PRO / UPGRADE for owners once the
+              /// plan is known.
               if (locked)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
@@ -309,26 +316,15 @@ class AppNavigationDrawer extends StatelessWidget {
                     semanticLabel: 'Locked',
                   ),
                 )
-              else if (isSubscription)
-                Container(
-                  margin: const EdgeInsets.only(right: 6),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFD700).withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: const Color(0xFFFFD700).withValues(alpha: 0.6),
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Text(
-                    'PRO',
-                    style: AppTextStyle.textXs(
-                      color: const Color(0xFFD4AF37),
-                      weight: FontWeight.w700,
+              else if (subscriptionBadge != null &&
+                  subscriptionBadge != SubscriptionBadge.none)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: SubscriptionBadgeChip(
+                      key: ValueKey<SubscriptionBadge>(subscriptionBadge),
+                      badge: subscriptionBadge,
                     ),
                   ),
                 ),
@@ -437,5 +433,81 @@ class AppNavigationDrawer extends StatelessWidget {
       }
       Get.find<AuthController>().logout();
     }
+  }
+}
+
+/// Compact pill for the drawer's Subscription entry.
+///
+/// * PRO — gold gradient with a crown: the owner has a paid plan.
+/// * UPGRADE — tinted brand pill with an arrow: Free owner, invites to the
+///   plans.
+class SubscriptionBadgeChip extends StatelessWidget {
+  const SubscriptionBadgeChip({super.key, required this.badge});
+
+  final SubscriptionBadge badge;
+
+  static const Color _goldLight = Color(0xFFF6D365);
+  static const Color _goldDark = Color(0xFFE0A526);
+  static const Color _goldText = Color(0xFF5B3A00);
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = context.colorScheme;
+    final bool pro = badge == SubscriptionBadge.pro;
+    final Color foreground = pro ? _goldText : colors.primary;
+
+    return Semantics(
+      label: pro ? 'Pro plan' : 'Upgrade available',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
+        decoration: BoxDecoration(
+          gradient: pro
+              ? const LinearGradient(
+                  colors: <Color>[_goldLight, _goldDark],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          color: pro ? null : colors.primary.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(999),
+          border: pro
+              ? null
+              : Border.all(
+                  color: colors.primary.withValues(alpha: 0.35),
+                  width: 0.8,
+                ),
+          boxShadow: pro
+              ? <BoxShadow>[
+                  BoxShadow(
+                    color: _goldDark.withValues(alpha: 0.35),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              pro
+                  ? Icons.workspace_premium_rounded
+                  : Icons.arrow_upward_rounded,
+              size: 12,
+              color: foreground,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              pro ? 'PRO' : 'UPGRADE',
+              style: AppTextStyle.textXs(
+                color: foreground,
+                weight: FontWeight.w800,
+              ).copyWith(letterSpacing: 0.6, height: 1.2),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
