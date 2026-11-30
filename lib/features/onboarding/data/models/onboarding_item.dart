@@ -1,42 +1,49 @@
-import 'package:loci/gen/assets.gen.dart';
+import 'package:flutter/painting.dart';
 
 /// Represents a single onboarding step.
 ///
-/// To update the text, descriptions, or images, simply edit the list in [defaultItems].
+/// To update the text, descriptions or animations, edit [defaultItems].
 class OnboardingItem {
   final String title;
   final String description;
-  final String backImagePath;
-  final String frontImagePath;
+
+  /// Lottie animation shown above the text (an asset under assets/lottie/).
+  final String lottiePath;
+
+  /// Tint of the soft background glow behind this step.
+  final Color accent;
 
   const OnboardingItem({
     required this.title,
     required this.description,
-    required this.backImagePath,
-    required this.frontImagePath,
+    required this.lottiePath,
+    required this.accent,
   });
 
   /// Default onboarding slides shown during first-time launch.
-  static final List<OnboardingItem> defaultItems = [
+  static const List<OnboardingItem> defaultItems = <OnboardingItem>[
     OnboardingItem(
       title: 'Discover Together',
       description:
           'Connect with locals by asking questions, sharing answers, and discovering great businesses.',
-      backImagePath: Assets.images.onimg1.path,
-      frontImagePath: Assets.images.onimg2.path,
+      // A network of people talking online.
+      lottiePath: 'assets/lottie/lottie2.json',
+      accent: Color(0xFFF08A9B),
     ),
     OnboardingItem(
       title: 'Discover your Place',
       description:
           'Find local events, meet friendly faces, and discover your place together.',
-      backImagePath: Assets.images.onimg3.path,
-      frontImagePath: Assets.images.onimg4.path,
+      // Friendly people waving hello.
+      lottiePath: 'assets/lottie/lottie3.json',
+      accent: Color(0xFFF5B85C),
     ),
     OnboardingItem(
       title: 'Where locals Lead',
       description: 'Simplify networking and elevate your events.',
-      backImagePath: Assets.images.onimg5.path,
-      frontImagePath: Assets.images.onimg6.path,
+      // A team planning together.
+      lottiePath: 'assets/lottie/lottie1.json',
+      accent: Color(0xFF5BBFB0),
     ),
   ];
 }
