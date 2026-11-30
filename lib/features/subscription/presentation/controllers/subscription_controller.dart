@@ -87,18 +87,26 @@ String scheduledSwitchMessage({
 ///
 /// Golden rule: the store says "a purchase happened"; only the backend says
 /// "this account has access". Nothing here unlocks a feature on its own.
-/// A Loci subscription the device's store account holds (iOS
+/// A Loci subscription transaction the device's store account holds (iOS
 /// `Transaction.all`), with the Loci account token it was bought under.
+/// [originalId] and [purchased] are iOS only (null on Play).
 typedef DeviceSubscription = ({
   String productId,
   String? accountToken,
   DateTime? expires,
+  String? originalId,
+  DateTime? purchased,
 });
 
-/// True when the store account on this device has an active Loci
-/// subscription that was bought for a *different* Loci account (and none for
-/// this one). The store won't sell a second plan in the group and the
-/// backend would reject the transaction, so the purchase can't succeed.
+/// True when this device's store account can't buy a plan for this Loci
+/// account because it belongs to a *different* one:
+/// - it has an active Loci subscription bought for another account, or
+/// - (iOS) its subscription was first bought for another account, even if it
+///   has since expired. Buying again reuses that subscription's original
+///   transaction id, which the backend keeps linked to the first account and
+///   rejects — after the store has already charged.
+/// Anything tied to this account (active, or first bought by it) wins.
+/// Unknown tokens never block; the backend still guards.
 bool storeAccountOwnedElsewhere(
   List<DeviceSubscription> subs, {
   required String? accountToken,
@@ -106,17 +114,38 @@ bool storeAccountOwnedElsewhere(
 }) {
   final String? mine = accountToken?.trim().toLowerCase();
   if (mine == null || mine.isEmpty) return false;
+  String? tokenOf(DeviceSubscription s) {
+    final String? t = s.accountToken?.trim().toLowerCase();
+    return t == null || t.isEmpty ? null : t;
+  }
+
+  final Iterable<DeviceSubscription> loci = subs.where(
+    (DeviceSubscription s) => LociIapProducts.all.contains(s.productId),
+  );
+
+  // Owner of each subscription = the token of its earliest transaction.
+  final Map<String, DeviceSubscription> first = <String, DeviceSubscription>{};
+  for (final DeviceSubscription s in loci) {
+    final String? id = s.originalId;
+    final DateTime? at = s.purchased;
+    if (id == null || id.isEmpty || at == null) continue;
+    final DeviceSubscription? seen = first[id];
+    if (seen == null || at.isBefore(seen.purchased!)) first[id] = s;
+  }
+  final Iterable<String?> firstOwners = first.values.map(tokenOf);
+
   bool elsewhere = false;
-  for (final DeviceSubscription s in subs) {
-    if (!LociIapProducts.all.contains(s.productId)) continue;
+  for (final DeviceSubscription s in loci) {
     final DateTime? expires = s.expires;
     if (expires == null || !expires.isAfter(now)) continue;
-    final String? owner = s.accountToken?.trim().toLowerCase();
-    if (owner == null || owner.isEmpty) continue;
+    final String? owner = tokenOf(s);
+    if (owner == null) continue;
     if (owner == mine) return false;
     elsewhere = true;
   }
-  return elsewhere;
+  if (firstOwners.contains(mine)) return false;
+  return elsewhere ||
+      firstOwners.any((String? owner) => owner != null && owner != mine);
 }
 
 /// A plan change that starts at the next renewal.
@@ -294,6 +323,7 @@ class SubscriptionController extends GetxController
     if (productId == null || (at != null && !at.isAfter(_now()))) return null;
     return productId;
   }
+
   final RxnString errorMessage = RxnString();
 
   /// Neutral feedback (pending, deferred activation, restore result).
@@ -593,6 +623,8 @@ class SubscriptionController extends GetxController
             productId: p.productID,
             accountToken: p.billingClientPurchase.obfuscatedAccountId,
             expires: owning,
+            originalId: null,
+            purchased: null,
           ),
         )
         .toList();
@@ -611,6 +643,8 @@ class SubscriptionController extends GetxController
             productId: t.productId,
             accountToken: t.appAccountToken,
             expires: millis(t.expirationDate),
+            originalId: t.originalId,
+            purchased: millis(t.purchaseDate),
           ),
         )
         .toList();

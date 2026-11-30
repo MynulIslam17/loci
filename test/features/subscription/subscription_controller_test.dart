@@ -499,6 +499,20 @@ void main() {
       productId: LociIapProducts.yearly,
       accountToken: token,
       expires: now.add(const Duration(days: 20)),
+      originalId: null,
+      purchased: null,
+    );
+    // One transaction of an iOS subscription, already expired by [now].
+    DeviceSubscription past(
+      String? token, {
+      String originalId = '2000',
+      required int daysAgo,
+    }) => (
+      productId: LociIapProducts.monthly,
+      accountToken: token,
+      expires: now.subtract(Duration(days: daysAgo - 1)),
+      originalId: originalId,
+      purchased: now.subtract(Duration(days: daysAgo)),
     );
 
     test('storeAccountOwnedElsewhere', () {
@@ -519,21 +533,85 @@ void main() {
             productId: LociIapProducts.yearly,
             accountToken: 'bbb',
             expires: now.subtract(const Duration(minutes: 1)),
+            originalId: null,
+            purchased: null,
           ),
           (
             productId: LociIapProducts.yearly,
             accountToken: null,
             expires: now.add(const Duration(days: 1)),
+            originalId: null,
+            purchased: null,
           ),
           (
             productId: 'other.app.product',
             accountToken: 'bbb',
             expires: now.add(const Duration(days: 1)),
+            originalId: null,
+            purchased: null,
           ),
         ]),
         isFalse,
       );
       expect(check(<DeviceSubscription>[active('bbb')], null), isFalse);
+    });
+
+    test('storeAccountOwnedElsewhere: an expired subscription stays with '
+        'the account that first bought it', () {
+      bool check(List<DeviceSubscription> subs, [String? mine = 'aaa']) =>
+          storeAccountOwnedElsewhere(subs, accountToken: mine, now: now);
+      // First bought by another account, now expired: buying again would
+      // reuse its original transaction id, which the backend rejects.
+      expect(
+        check(<DeviceSubscription>[
+          past('BBB', daysAgo: 30),
+          past('bbb', daysAgo: 2),
+        ]),
+        isTrue,
+      );
+      // A rejected attempt by this account doesn't make it the owner.
+      expect(
+        check(<DeviceSubscription>[
+          past('aaa', daysAgo: 1),
+          past('BBB', daysAgo: 30),
+        ]),
+        isTrue,
+      );
+      // First bought by this account: re-subscribing is allowed.
+      expect(
+        check(<DeviceSubscription>[
+          past('AAA', daysAgo: 30),
+          past('aaa', daysAgo: 2),
+        ]),
+        isFalse,
+      );
+      // Untagged first purchase or no dates: unknown, never blocks.
+      expect(check(<DeviceSubscription>[past(null, daysAgo: 30)]), isFalse);
+      expect(
+        check(<DeviceSubscription>[
+          (
+            productId: LociIapProducts.monthly,
+            accountToken: 'bbb',
+            expires: now.subtract(const Duration(days: 1)),
+            originalId: '2000',
+            purchased: null,
+          ),
+        ]),
+        isFalse,
+      );
+      // No token for this account: never blocks.
+      expect(
+        check(<DeviceSubscription>[past('bbb', daysAgo: 30)], null),
+        isFalse,
+      );
+      // This account's own active plan wins over an older foreign one.
+      expect(
+        check(<DeviceSubscription>[
+          past('bbb', originalId: '1000', daysAgo: 60),
+          active('aaa'),
+        ]),
+        isFalse,
+      );
     });
 
     test('reopening the plans forgets the last tap and old errors', () async {
