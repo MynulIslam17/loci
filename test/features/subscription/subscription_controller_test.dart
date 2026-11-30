@@ -120,6 +120,35 @@ void main() {
     },
   );
 
+  test('"Activating your plan" shows from the store transaction until the '
+      'backend answers', () async {
+    final SubscriptionController c = build();
+    await pumpEventQueue();
+    service.verifyDelay = const Duration(milliseconds: 50);
+    final Future<PurchaseOutcome> outcome = c.purchase(LociIapProducts.monthly);
+    await pumpEventQueue();
+    expect(c.isActivating.value, isFalse); // Apple sheet still open
+    store.updates.add(<PurchaseDetails>[
+      storePurchase(PurchaseStatus.purchased),
+    ]);
+    await pumpEventQueue();
+    expect(c.isActivating.value, isTrue); // verifying with the backend
+    expect(await outcome, PurchaseOutcome.success);
+    expect(c.isActivating.value, isFalse);
+    expect(service.verified.length, 1); // still exactly one verify call
+    expect(statusRefreshes, 1);
+  });
+
+  test('"Activating your plan" never shows for a cancelled purchase', () async {
+    final SubscriptionController c = build();
+    await pumpEventQueue();
+    expect(
+      await buy(c, <PurchaseStatus>[PurchaseStatus.canceled]),
+      PurchaseOutcome.cancelled,
+    );
+    expect(c.isActivating.value, isFalse);
+  });
+
   test('store pending shows waiting state but never unlocks', () async {
     final SubscriptionController c = build();
     await pumpEventQueue();

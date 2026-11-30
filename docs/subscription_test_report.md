@@ -84,6 +84,25 @@ Automated checks on the same code: `flutter test` → **284 passed**,
 | 30 | **Bug found:** another Loci account buys after Profile A's plan **expired** | Should be blocked before paying | ❌ Was allowed: Apple charged, then backend "already linked to another Loci account" (seen in TestFlight). Fixed: the device check now uses the first purchase of the Apple subscription, expired or not. ✅ Unit test; device check pending (needs a third Free account) |
 | 31 | Fixed build: Profile A (owner) after expiry | Not blocked: "Continue with Monthly" enabled | ✅ Pass |
 
+### Purchase timing (Profile A, Monthly, profile build, 30 Nov 10:52Z)
+
+After Apple's "You're all set" the button now turns into **"Activating your
+plan… · Payment received"** until the success screen. Measured with the
+`[iap-timing]` log (debug/profile builds only):
+
+| Step | Time |
+|---|---|
+| Tap → StoreKit transaction received (includes Apple's sheet and the user confirming) | 12.1 s |
+| Backend verification (`POST /subscriptions/verify`) | **3.6 s** |
+| Fetch subscription status (`GET /subscriptions/my`) | 1.0 s |
+| Finish the transaction at Apple | 1.3 s |
+| Navigate to the success screen | 0.01 s |
+| **Wait after "You're all set"** | **≈ 6.0 s** |
+
+Bottleneck: backend verification (≈ 60% of the wait; the server checks the
+transaction with Apple). Finishing the transaction at Apple is second
+(≈ 22%). No step was removed or reordered.
+
 Note: TestFlight builds pay with the Apple ID signed into the App Store, while
 Xcode/profile builds pay with the Sandbox tester under Settings → Developer.
 Mixing both on one phone gives two different Apple IDs (here: Profile A on

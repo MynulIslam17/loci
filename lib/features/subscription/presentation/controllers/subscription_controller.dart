@@ -295,6 +295,29 @@ class SubscriptionController extends GetxController
   /// Store reported the payment as pending ("Waiting for approval…").
   final RxBool isAwaitingApproval = false.obs;
 
+  /// The store accepted the payment on screen and its transaction arrived;
+  /// the backend is now verifying it and activating the plan.
+  final RxBool isActivating = false.obs;
+
+  /// Times each step of the purchase on screen (debug / profile logs only).
+  Stopwatch? _purchaseClock;
+  int _lastMarkMs = 0;
+
+  /// Logs how long the purchase on screen took to reach [step] since the
+  /// tap and since the previous step. Never logs in release builds.
+  void markPurchaseStep(String step, {bool end = false}) {
+    final Stopwatch? clock = _purchaseClock;
+    if (clock == null) return;
+    final int now = clock.elapsedMilliseconds;
+    if (!kReleaseMode) {
+      debugPrint(
+        '[iap-timing] $step: +${now - _lastMarkMs} ms (total $now ms)',
+      );
+    }
+    _lastMarkMs = now;
+    if (end) _purchaseClock = null;
+  }
+
   /// Product the store has already scheduled as the next plan. Kept on the
   /// device (per account, until the current period ends) so a relaunch still
   /// shows "Switch scheduled". Buying it again is blocked until it starts.
@@ -983,11 +1006,13 @@ class SubscriptionController extends GetxController
       logSubscriptionError('verify request', error);
       result = const VerifyResult(VerifyResultKind.retryable);
     }
+    markPurchaseStep('backend verify → ${result.kind.name}');
 
     switch (result.kind) {
       case VerifyResultKind.success:
         await _queue.remove(userId, body);
         await _safeRefreshStatus();
+        markPurchaseStep('subscription status fetched');
       case VerifyResultKind.invalid:
         await _queue.remove(userId, body);
       case VerifyResultKind.pending:
@@ -1078,6 +1103,11 @@ class SubscriptionController extends GetxController
           _restoreInFlight++;
           _restoreQuietTimer?.cancel();
         }
+        if (event.purchase?.status == PurchaseStatus.purchased &&
+            _isPurchaseReply(event.purchase, event.productId)) {
+          isActivating.value = true;
+          markPurchaseStep('StoreKit transaction received (incl. Apple sheet)');
+        }
       case IapEventType.purchaseCompleted:
       case IapEventType.purchaseRestored:
         final bool restore = _isRestoreEvent(event);
@@ -1086,6 +1116,7 @@ class SubscriptionController extends GetxController
           _restoredOk++;
         }
         if (_isPurchaseReply(event.purchase, event.productId)) {
+          markPurchaseStep('transaction finished at Apple');
           final String? switchMessage = _scheduledSwitchMessageFor(event);
           if (switchMessage != null) {
             infoMessage.value = switchMessage;
@@ -1360,7 +1391,10 @@ class SubscriptionController extends GetxController
     errorMessage.value = null;
     infoMessage.value = null;
     isAwaitingApproval.value = false;
+    isActivating.value = false;
     isPurchasing.value = true;
+    _purchaseClock = Stopwatch()..start();
+    _lastMarkMs = 0;
     final Completer<PurchaseOutcome> result = Completer<PurchaseOutcome>();
     _purchaseResult = result;
     _pendingProductId = productId;
@@ -1450,6 +1484,11 @@ class SubscriptionController extends GetxController
     _purchaseTimer = null;
     isPurchasing.value = false;
     isAwaitingApproval.value = false;
+    isActivating.value = false;
+    // Success is timed until its screen shows (see the details screen).
+    if (outcome != PurchaseOutcome.success) {
+      markPurchaseStep('ended: ${outcome.name}', end: true);
+    }
     if (result != null && !result.isCompleted) result.complete(outcome);
   }
 
