@@ -15,6 +15,23 @@ import 'package:loci/features/subscription/presentation/widgets/subscription_dia
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 
+/// Whether the plans screen knows the user's current plan yet.
+enum PlanStatusGate { confirmed, loading, failed }
+
+/// Purchases are allowed only once the current plan is [PlanStatusGate.
+/// confirmed] (loaded at least once — a later failed refresh keeps the last
+/// known plan). Without a status controller there is nothing to wait for.
+/// Pure for testing.
+PlanStatusGate planStatusGate(SubscriptionStatusController? status) {
+  if (status == null || status.hasLoaded.value) {
+    return PlanStatusGate.confirmed;
+  }
+  if (status.errorMessage.value != null && !status.isLoading.value) {
+    return PlanStatusGate.failed;
+  }
+  return PlanStatusGate.loading;
+}
+
 /// Label and enabled state of the plans screen's main button, given the
 /// selected plan and the user's current server-side subscription. Pure for
 /// testing.
@@ -132,18 +149,22 @@ class SubscriptionSelectionView extends StatelessWidget {
     controller.clearMessages();
   }
 
+  /// My Subscription opens on top of the plans, so Back returns here; when
+  /// the plans were opened from My Subscription, go back to it instead.
   void _openMyPlan() {
     if (Get.previousRoute == AppRoutes.mySubscription) {
       Get.back<void>();
     } else {
-      Get.offNamed<void>(AppRoutes.mySubscription);
+      Get.toNamed<void>(AppRoutes.mySubscription);
     }
   }
 
-  MySubscriptionModel? get _current =>
+  SubscriptionStatusController? get _status =>
       Get.isRegistered<SubscriptionStatusController>()
-      ? Get.find<SubscriptionStatusController>().subscription.value
+      ? Get.find<SubscriptionStatusController>()
       : null;
+
+  MySubscriptionModel? get _current => _status?.subscription.value;
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +178,18 @@ class SubscriptionSelectionView extends StatelessWidget {
             child: Column(
               children: <Widget>[
                 Obx(() {
+                  final SubscriptionStatusController? status = _status;
+                  final PlanStatusGate gate = planStatusGate(status);
+                  if (gate != PlanStatusGate.confirmed) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: PlanStatusBanner(
+                        failed: gate == PlanStatusGate.failed,
+                        message: status?.errorMessage.value,
+                        onRetry: () => status?.reload(force: true),
+                      ),
+                    );
+                  }
                   final MySubscriptionModel? current = _current;
                   if (current == null || current.isFreePlan) {
                     if (controller.storeAccountInUseElsewhere.value) {
@@ -229,16 +262,25 @@ class SubscriptionSelectionView extends StatelessWidget {
               child: Obx(() {
                 final StoreSubscriptionPlan? plan =
                     controller.selectedPlan.value;
-                final ({String label, bool enabled}) button = planButtonState(
-                  selectedName: plan?.name,
-                  selectedProductId: plan?.productId,
-                  selectedIsPaid: plan?.isPaid ?? false,
-                  current: _current,
-                  scheduledProductId: controller.upcomingSwitchProductId,
-                  storeAccountInUseElsewhere:
-                      controller.storeAccountInUseElsewhere.value,
-                  isIOS: Platform.isIOS,
-                );
+                final PlanStatusGate gate = planStatusGate(_status);
+                final ({String label, bool enabled}) button =
+                    gate != PlanStatusGate.confirmed
+                    ? (
+                        label: gate == PlanStatusGate.loading
+                            ? 'Checking your plan…'
+                            : 'Plan status unavailable',
+                        enabled: false,
+                      )
+                    : planButtonState(
+                        selectedName: plan?.name,
+                        selectedProductId: plan?.productId,
+                        selectedIsPaid: plan?.isPaid ?? false,
+                        current: _current,
+                        scheduledProductId: controller.upcomingSwitchProductId,
+                        storeAccountInUseElsewhere:
+                            controller.storeAccountInUseElsewhere.value,
+                        isIOS: Platform.isIOS,
+                      );
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
@@ -303,6 +345,78 @@ class SubscriptionSelectionView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Shown instead of the plan summary while the current plan is unknown:
+/// loading, or failed with a retry. Purchases stay disabled meanwhile.
+class PlanStatusBanner extends StatelessWidget {
+  const PlanStatusBanner({
+    super.key,
+    required this.failed,
+    required this.onRetry,
+    this.message,
+  });
+
+  final bool failed;
+  final String? message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = context.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: failed
+            ? colors.errorContainer.withValues(alpha: 0.35)
+            : colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: failed
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  "Couldn't load your current plan",
+                  style: AppTextStyle.textMd(weight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message ?? 'Check your connection and try again.',
+                  style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Purchases are paused until we can confirm your plan.',
+                  style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Retry'),
+                ),
+              ],
+            )
+          : Row(
+              children: <Widget>[
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Checking your current plan…',
+                    style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

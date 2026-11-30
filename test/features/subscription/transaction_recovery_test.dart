@@ -19,6 +19,8 @@ import 'package:loci/features/subscription/presentation/controllers/subscription
 import 'package:loci/features/subscription/presentation/pages/my_subscription_screen.dart';
 import 'package:loci/features/subscription/presentation/pages/subscription_screen.dart';
 import 'package:loci/features/subscription/presentation/widgets/subscription_selection_view.dart';
+import 'package:loci/routes/app_routes.dart';
+import 'package:loci/shared/widgets/custom_button.dart';
 
 import 'fakes.dart';
 
@@ -549,6 +551,102 @@ void main() {
       expect(c.selectedPlan.value?.type, StorePlanType.free);
     });
 
+    group('drawer always opens the plans screen', () {
+      SubscriptionStatusController unconfirmed({String? error}) {
+        final SubscriptionStatusController s = SubscriptionStatusController(
+          service,
+          canAccess: () => false,
+          observeLifecycle: false,
+        );
+        s.errorMessage.value = error;
+        Get.put<SubscriptionStatusController>(s);
+        return s;
+      }
+
+      Future<void> openPlans(WidgetTester tester) async {
+        await tester.pumpWidget(
+          GetMaterialApp(
+            initialRoute: '/home',
+            getPages: <GetPage<dynamic>>[
+              GetPage<void>(name: '/home', page: () => const Scaffold()),
+              GetPage<void>(
+                name: AppRoutes.subscription,
+                page: () => const SubscriptionPlanScreen(),
+              ),
+              GetPage<void>(
+                name: AppRoutes.mySubscription,
+                page: () => const Scaffold(body: Text('My Subscription')),
+              ),
+            ],
+          ),
+        );
+        Get.toNamed<void>(AppRoutes.subscription);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      CustomButton mainButton(WidgetTester tester, String label) =>
+          tester.widget<CustomButton>(find.widgetWithText(CustomButton, label));
+
+      test('purchases wait for a confirmed status', () {
+        expect(planStatusGate(null), PlanStatusGate.confirmed);
+        final SubscriptionStatusController s = unconfirmed();
+        expect(planStatusGate(s), PlanStatusGate.loading);
+        s.errorMessage.value = 'offline';
+        expect(planStatusGate(s), PlanStatusGate.failed);
+        s.isLoading.value = true; // retrying
+        expect(planStatusGate(s), PlanStatusGate.loading);
+        s
+          ..isLoading.value = false
+          ..hasLoaded.value = true; // a later refresh failure keeps the plan
+        expect(planStatusGate(s), PlanStatusGate.confirmed);
+      });
+
+      testWidgets('status failed: retry shown, purchases disabled until it '
+          'loads', (WidgetTester tester) async {
+        final SubscriptionStatusController s = unconfirmed(
+          error: 'No internet connection.',
+        );
+        build();
+        await openPlans(tester);
+
+        expect(find.text("Couldn't load your current plan"), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(mainButton(tester, 'Plan status unavailable').onPressed, isNull);
+        // Picking a paid plan still can't start a purchase.
+        await tester.tap(find.text('Monthly').first);
+        await tester.pump();
+        expect(mainButton(tester, 'Plan status unavailable').onPressed, isNull);
+
+        s
+          ..errorMessage.value = null
+          ..hasLoaded.value = true; // Retry succeeded: Free, nothing paid
+        await tester.pump();
+        expect(find.text("Couldn't load your current plan"), findsNothing);
+        expect(find.text('Plan status unavailable'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('paid user: Manage opens My Subscription on top; Back '
+          'returns to the plans', (WidgetTester tester) async {
+        status(current: paid('monthly'));
+        build();
+        await openPlans(tester);
+
+        expect(find.text('Manage'), findsOneWidget);
+        await tester.tap(find.text('Manage'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(Get.currentRoute, AppRoutes.mySubscription);
+
+        Get.back<void>();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(Get.currentRoute, AppRoutes.subscription);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
     test('Free user: Free card is the current one', () {
       final SubscriptionController c = build();
       c.openPlans();
@@ -759,3 +857,4 @@ void main() {
     });
   });
 }
+
