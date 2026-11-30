@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
@@ -31,7 +33,14 @@ class _SubscriptionPlanScreenState extends State<SubscriptionPlanScreen> {
     // doing that inside initState (mid-build) throws "setState() or
     // markNeedsBuild() called during build". Run it right after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) controller.openPlans();
+      if (!mounted) return;
+      controller.openPlans();
+      // Purchases wait for the current plan; make sure it is being fetched.
+      if (Get.isRegistered<SubscriptionStatusController>()) {
+        final SubscriptionStatusController status =
+            Get.find<SubscriptionStatusController>();
+        if (!status.hasLoaded.value) unawaited(status.reload());
+      }
     });
     if (Get.isRegistered<SubscriptionStatusController>()) {
       final SubscriptionStatusController status =

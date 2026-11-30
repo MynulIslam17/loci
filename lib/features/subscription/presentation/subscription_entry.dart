@@ -7,17 +7,13 @@ import 'package:loci/features/subscription/presentation/controllers/subscription
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/confirm_dialog.dart';
 
-/// Where the Subscription entry leads. Subscribers go to "My Subscription"
-/// (plan, credits, manage); confirmed non-subscribers go to the plans. If the
-/// status couldn't be loaded, "My Subscription" shows the error with a retry
-/// — never the plans, where a subscriber could start a second purchase.
-String subscriptionRouteFor(SubscriptionStatusController? status) {
-  if (status == null) return AppRoutes.subscription;
-  if (status.subscription.value != null || !status.hasLoaded.value) {
-    return AppRoutes.mySubscription;
-  }
-  return AppRoutes.subscription;
-}
+/// Where the Subscription entry leads: always the plans screen, for Free and
+/// paid users alike. It highlights the current plan, and subscribers reach
+/// "My Subscription" (credits, billing, manage) from its "Manage" link. If
+/// the status couldn't be loaded, the plans screen shows a retry and keeps
+/// purchases disabled until the current plan is known.
+String subscriptionRouteFor(SubscriptionStatusController? status) =>
+    AppRoutes.subscription;
 
 /// Subscription is shown to everyone but only business owners (and admins)
 /// can use it — members see it locked until a business claim is approved.
@@ -35,8 +31,8 @@ const String subscriptionLockedMessage =
 ///
 /// * Member: re-checks the role first (a claim may have just been approved),
 ///   then either opens the plans or explains how to unlock them.
-/// * Owner: makes sure the status has loaded (so a subscriber lands on "My
-///   Subscription", not the plans), then opens the right screen.
+/// * Owner: gives the status a moment to load (so the plans open on the
+///   current plan), then opens the plans screen.
 ///
 /// [context] may already be gone (e.g. the drawer closed); the app's
 /// navigator context is used for the dialog then.
