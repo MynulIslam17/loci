@@ -75,6 +75,20 @@ Automated checks on the same code: `flutter test` → **284 passed**,
 | 26 | Member | Lock icon (unchanged) | ✅ Unit test |
 | 27 | Loading / failed / just switched account | No badge | ✅ Unit test |
 
+### Re-subscribe and Apple ID ownership (30 Nov, afternoon)
+
+| # | Scenario | Expected | Result |
+|---|---|---|---|
+| 28 | Profile A re-subscribes (Monthly) after its plan expired | Apple sheet → "You're subscribed", Monthly active, 100 credits | ✅ Pass |
+| 29 | Cancel in Sandbox settings, then watch the server | "Renews on" → "Ends on" (still Monthly, PRO) → Free + UPGRADE after the period | ✅ Pass (Ends on at 10:30:39Z, still active at 10:34:29Z, Free at 10:36:19Z) |
+| 30 | **Bug found:** another Loci account buys after Profile A's plan **expired** | Should be blocked before paying | ❌ Was allowed: Apple charged, then backend "already linked to another Loci account" (seen in TestFlight). Fixed: the device check now uses the first purchase of the Apple subscription, expired or not. ✅ Unit test; device check pending (needs a third Free account) |
+| 31 | Fixed build: Profile A (owner) after expiry | Not blocked: "Continue with Monthly" enabled | ✅ Pass |
+
+Note: TestFlight builds pay with the Apple ID signed into the App Store, while
+Xcode/profile builds pay with the Sandbox tester under Settings → Developer.
+Mixing both on one phone gives two different Apple IDs (here: Profile A on
+the Sandbox tester, "Mynul Islam Noyon 017" Yearly via TestFlight).
+
 ## Not covered by these device tests
 
 - Android / Google Play.
