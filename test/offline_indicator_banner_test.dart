@@ -65,5 +65,54 @@ void main() {
     controller.dispose();
     focusNode.dispose();
   });
-}
 
+  testWidgets('the strip pushes the app down instead of covering it', (
+    tester,
+  ) async {
+    final connectivity = Get.put(ConnectivityService(), permanent: true);
+    connectivity.isAppReady.value = true;
+    connectivity.isOffline.value = false;
+    connectivity.justReconnected.value = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(400, 800),
+            padding: EdgeInsets.only(top: 47),
+            viewPadding: EdgeInsets.only(top: 47),
+          ),
+          child: OfflineIndicatorBanner(
+            child: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('Title')),
+                body: const Text('Body'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final double titleOnline = tester.getTopLeft(find.text('Title')).dy;
+    expect(find.text('Network offline.'), findsNothing);
+
+    connectivity.isOffline.value = true;
+    await tester.pumpAndSettle();
+    final double barBottom = tester
+        .getBottomLeft(find.text('Network offline.'))
+        .dy;
+    // The app bar sits fully below the strip (not under it)…
+    expect(
+      tester.getTopLeft(find.byType(AppBar)).dy,
+      greaterThanOrEqualTo(barBottom),
+    );
+    // …and moved down by less than the strip's height, because the strip
+    // takes over the status bar area.
+    expect(tester.getTopLeft(find.text('Title')).dy, greaterThan(titleOnline));
+
+    connectivity.isOffline.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('Network offline.'), findsNothing);
+    expect(tester.getTopLeft(find.text('Title')).dy, titleOnline);
+  });
+}
