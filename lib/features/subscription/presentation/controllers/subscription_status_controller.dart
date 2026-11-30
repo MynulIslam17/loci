@@ -19,7 +19,9 @@ class SubscriptionStatusController extends GetxController
     required bool Function() canAccess,
     Stream<Object?>? sessionChanges,
     bool observeLifecycle = true,
+    String? Function()? currentUserId,
   }) : _canAccess = canAccess,
+       _currentUserId = currentUserId,
        _sessionChanges = sessionChanges,
        _observeLifecycle = observeLifecycle;
 
@@ -28,6 +30,9 @@ class SubscriptionStatusController extends GetxController
   /// True when the signed-in user may own a subscription (business owner /
   /// admin). Members never call the endpoint.
   final bool Function() _canAccess;
+
+  /// Signed-in Loci user id, to prefer a business this user owns.
+  final String? Function()? _currentUserId;
   final Stream<Object?>? _sessionChanges;
   final bool _observeLifecycle;
 
@@ -151,13 +156,36 @@ class SubscriptionStatusController extends GetxController
     }
   }
 
-  /// Subscription is owner-level, so any owned business works as the
-  /// `businessId` query parameter.
+  /// Subscription is owner-level, so any business the signed-in user OWNS
+  /// works as the `businessId` query parameter. With several businesses
+  /// (some only managed), an owned one is preferred so the status is never
+  /// another owner's plan; the first is a fallback when ownership isn't in
+  /// the response (the backend still resolves and authorizes the owner).
   Future<String?> _resolveBusinessId() async {
     if (_businessId != null && _businessId!.isNotEmpty) return _businessId;
     final businesses = await _service.getMyBusinesses();
     if (businesses.isEmpty) return null;
-    _businessId = businesses.first.id;
+    _businessId = preferredBusinessId(
+      businesses.map((b) => (id: b.id, ownerId: b.ownerId)),
+      userId: _currentUserId?.call(),
+    );
     return _businessId;
+  }
+
+  /// First business owned by [userId], else the first one. Pure for testing.
+  static String? preferredBusinessId(
+    Iterable<({String id, String? ownerId})> businesses, {
+    required String? userId,
+  }) {
+    final List<({String id, String? ownerId})> all = businesses
+        .where((b) => b.id.isNotEmpty)
+        .toList();
+    if (all.isEmpty) return null;
+    if (userId != null && userId.isNotEmpty) {
+      for (final b in all) {
+        if (b.ownerId == userId) return b.id;
+      }
+    }
+    return all.first.id;
   }
 }

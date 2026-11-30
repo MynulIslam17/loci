@@ -544,7 +544,8 @@ void main() {
       );
       c.errorMessage.value = 'old error';
       c.openPlans();
-      expect(c.selectedPlan.value?.productId, LociIapProducts.monthly);
+      // Free user: nothing preselected (Free is the current plan).
+      expect(c.selectedPlan.value, isNull);
       expect(c.errorMessage.value, isNull);
     });
 
@@ -562,7 +563,7 @@ void main() {
         userId = 'userB';
         session.add(null);
         await pumpEventQueue();
-        expect(c.selectedPlan.value?.productId, LociIapProducts.monthly);
+        expect(c.selectedPlan.value, isNull);
         expect(c.errorMessage.value, isNull);
         expect(c.storeAccountInUseElsewhere.value, isFalse);
       },
@@ -654,9 +655,9 @@ void main() {
   });
 
   group('plan switches and concurrency', () {
-    test('opens on the current plan; unknown product keeps the default', () {
+    test('opens on the current plan; unknown product keeps the selection', () {
       final SubscriptionController c = build();
-      expect(c.selectedPlan.value?.productId, LociIapProducts.monthly);
+      expect(c.selectedPlan.value, isNull, reason: 'free: no preselection');
       c.selectPlanForProduct(LociIapProducts.yearly);
       expect(c.selectedPlan.value?.productId, LociIapProducts.yearly);
       c.selectPlanForProduct('com.example.unknown');
@@ -810,6 +811,57 @@ void main() {
       );
       await pumpEventQueue();
       expect(later.isSwitchScheduled(LociIapProducts.yearly), isFalse);
+      expect(await switchStore.read('loci.iap.scheduled_switch.v1'), isNull);
+    });
+
+    // Device, 30 Nov: Monthly → Yearly was scheduled, took effect at the
+    // renewal, then the user moved back to Monthly right away. My
+    // Subscription still said "Switching to Yearly … You keep Monthly".
+    test('a scheduled switch is not shown or enforced once its start time '
+        'has passed', () async {
+      DateTime clock = now;
+      final SubscriptionController c = build(clock: () => clock);
+      await pumpEventQueue();
+      final Future<PurchaseOutcome> outcome = c.purchase(
+        LociIapProducts.yearly,
+      );
+      await pumpEventQueue();
+      store.updates.add(<PurchaseDetails>[monthlyTx(purchased: monthlyBought)]);
+      await pumpEventQueue();
+      expect(await outcome, PurchaseOutcome.scheduled);
+      expect(c.pendingSwitchFor(activeSubscription())?.name, 'Yearly');
+
+      clock = monthlyExpires.add(const Duration(minutes: 1));
+      expect(c.isSwitchScheduled(LociIapProducts.yearly), isFalse);
+      expect(c.upcomingSwitchProductId, isNull, reason: 'plans button');
+      expect(c.pendingSwitchFor(activeSubscription()), isNull);
+    });
+
+    test('a successful new purchase replaces the scheduled switch', () async {
+      final SubscriptionController c = build(clock: () => now);
+      await pumpEventQueue();
+      final Future<PurchaseOutcome> scheduled = c.purchase(
+        LociIapProducts.yearly,
+      );
+      await pumpEventQueue();
+      store.updates.add(<PurchaseDetails>[monthlyTx(purchased: monthlyBought)]);
+      await pumpEventQueue();
+      expect(await scheduled, PurchaseOutcome.scheduled);
+      await pumpEventQueue();
+      expect(await switchStore.read('loci.iap.scheduled_switch.v1'), isNotNull);
+
+      final Future<PurchaseOutcome> bought = c.purchase(
+        LociIapProducts.monthly,
+      );
+      await pumpEventQueue();
+      store.updates.add(<PurchaseDetails>[
+        storePurchase(PurchaseStatus.purchased, purchaseId: '2000001299990001'),
+      ]);
+      await pumpEventQueue();
+      expect(await bought, PurchaseOutcome.success);
+      await pumpEventQueue();
+      expect(c.isSwitchScheduled(LociIapProducts.yearly), isFalse);
+      expect(c.pendingSwitchFor(activeSubscription()), isNull);
       expect(await switchStore.read('loci.iap.scheduled_switch.v1'), isNull);
     });
 

@@ -329,6 +329,7 @@ class AppBindings extends Bindings {
         Get.find<SubscriptionService>(),
         canAccess: () => auth.isLoggedIn && auth.canAccessSubscription,
         sessionChanges: sessionChanges(),
+        currentUserId: () => auth.isLoggedIn ? auth.userModel?.id : null,
       ),
       permanent: true,
     );

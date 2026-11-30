@@ -137,6 +137,9 @@ class FakeSubscriptionService extends SubscriptionService {
 
   final List<Map<String, dynamic>> verified = <Map<String, dynamic>>[];
   final List<VerifyResult> verifyResults = <VerifyResult>[];
+
+  /// Per-transaction answers (Apple `transactionId`), checked first.
+  final Map<String, VerifyResult> verifyById = <String, VerifyResult>{};
   VerifyResult defaultVerify = const VerifyResult(VerifyResultKind.success);
 
   /// Simulated backend latency for `POST /subscriptions/verify`.
@@ -166,6 +169,8 @@ class FakeSubscriptionService extends SubscriptionService {
   Future<VerifyResult> verifyPurchase(Map<String, dynamic> body) async {
     verified.add(Map<String, dynamic>.from(body));
     if (verifyDelay > Duration.zero) await Future<void>.delayed(verifyDelay);
+    final VerifyResult? byId = verifyById[body['transactionId']?.toString()];
+    if (byId != null) return byId;
     if (verifyResults.isNotEmpty) return verifyResults.removeAt(0);
     return defaultVerify;
   }

@@ -12,6 +12,7 @@ class SubscriptionPlanCard extends StatelessWidget {
     required this.onTap,
     this.storePrice,
     this.isCurrent = false,
+    this.scheduledLabel,
   });
 
   final StoreSubscriptionPlan plan;
@@ -21,6 +22,9 @@ class SubscriptionPlanCard extends StatelessWidget {
 
   /// The plan the user is subscribed to right now (server status).
   final bool isCurrent;
+
+  /// Set on the plan a scheduled switch moves to, e.g. "Starts Dec 3".
+  final String? scheduledLabel;
 
   Color _accent(ColorScheme colors) {
     return switch (plan.type) {
@@ -74,11 +78,15 @@ class SubscriptionPlanCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  if (isCurrent || plan.badge != null) ...<Widget>[
+                  if (isCurrent ||
+                      scheduledLabel != null ||
+                      plan.badge != null) ...<Widget>[
                     Align(
                       alignment: Alignment.centerRight,
                       child: _PlanBadge(
-                        label: isCurrent ? 'Current plan' : plan.badge!,
+                        label: isCurrent
+                            ? 'Current plan'
+                            : scheduledLabel ?? plan.badge!,
                         color: accent,
                       ),
                     ),
