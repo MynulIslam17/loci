@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:loci/core/constants/app_text_style.dart';
+import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/subscription/data/models/store_subscription_plan.dart';
 import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
@@ -16,13 +17,17 @@ import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 
 /// Whether the plans screen knows the user's current plan yet.
-enum PlanStatusGate { confirmed, loading, failed }
+enum PlanStatusGate { confirmed, loading, failed, offline }
 
 /// Purchases are allowed only once the current plan is [PlanStatusGate.
 /// confirmed] (loaded at least once — a later failed refresh keeps the last
-/// known plan). Without a status controller there is nothing to wait for.
-/// Pure for testing.
-PlanStatusGate planStatusGate(SubscriptionStatusController? status) {
+/// known plan) and the device is online. Without a status controller there
+/// is nothing to wait for. Pure for testing.
+PlanStatusGate planStatusGate(
+  SubscriptionStatusController? status, {
+  bool offline = false,
+}) {
+  if (offline && status != null) return PlanStatusGate.offline;
   if (status == null || status.hasLoaded.value) {
     return PlanStatusGate.confirmed;
   }
@@ -166,6 +171,22 @@ class SubscriptionSelectionView extends StatelessWidget {
 
   MySubscriptionModel? get _current => _status?.subscription.value;
 
+  /// Live device connectivity (the global offline strip uses the same flag).
+  bool get _offline =>
+      Get.isRegistered<ConnectivityService>() &&
+      Get.find<ConnectivityService>().isOffline.value;
+
+  /// Retry: re-check the connection first (connectivity events can lag),
+  /// then fetch the plan.
+  Future<void> _retry(SubscriptionStatusController? status) async {
+    if (Get.isRegistered<ConnectivityService>()) {
+      final bool online = await Get.find<ConnectivityService>()
+          .checkActualInternet();
+      if (!online) return;
+    }
+    await status?.reload(force: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = context.colorScheme;
@@ -179,14 +200,18 @@ class SubscriptionSelectionView extends StatelessWidget {
               children: <Widget>[
                 Obx(() {
                   final SubscriptionStatusController? status = _status;
-                  final PlanStatusGate gate = planStatusGate(status);
+                  final PlanStatusGate gate = planStatusGate(
+                    status,
+                    offline: _offline,
+                  );
                   if (gate != PlanStatusGate.confirmed) {
                     return Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: PlanStatusBanner(
-                        failed: gate == PlanStatusGate.failed,
+                        failed: gate != PlanStatusGate.loading,
+                        offline: gate == PlanStatusGate.offline,
                         message: status?.errorMessage.value,
-                        onRetry: () => status?.reload(force: true),
+                        onRetry: () => _retry(status),
                       ),
                     );
                   }
@@ -262,13 +287,18 @@ class SubscriptionSelectionView extends StatelessWidget {
               child: Obx(() {
                 final StoreSubscriptionPlan? plan =
                     controller.selectedPlan.value;
-                final PlanStatusGate gate = planStatusGate(_status);
+                final PlanStatusGate gate = planStatusGate(
+                  _status,
+                  offline: _offline,
+                );
                 final ({String label, bool enabled}) button =
                     gate != PlanStatusGate.confirmed
                     ? (
-                        label: gate == PlanStatusGate.loading
-                            ? 'Checking your plan…'
-                            : 'Plan status unavailable',
+                        label: switch (gate) {
+                          PlanStatusGate.loading => 'Checking your plan…',
+                          PlanStatusGate.offline => "You're offline",
+                          _ => 'Plan status unavailable',
+                        },
                         enabled: false,
                       )
                     : planButtonState(
@@ -357,9 +387,13 @@ class PlanStatusBanner extends StatelessWidget {
     required this.failed,
     required this.onRetry,
     this.message,
+    this.offline = false,
   });
 
   final bool failed;
+
+  /// The device is offline: the last known plan may be out of date.
+  final bool offline;
   final String? message;
   final VoidCallback onRetry;
 
@@ -380,17 +414,23 @@ class PlanStatusBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  "Couldn't load your current plan",
+                  offline
+                      ? "You're offline"
+                      : "Couldn't load your current plan",
                   style: AppTextStyle.textMd(weight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  message ?? 'Check your connection and try again.',
+                  offline
+                      ? 'Connect to the internet to check your current plan.'
+                      : message ?? 'Check your connection and try again.',
                   style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Purchases are paused until we can confirm your plan.',
+                  offline
+                      ? "Purchases are paused until you're back online."
+                      : 'Purchases are paused until we can confirm your plan.',
                   style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
                 ),
                 const SizedBox(height: 8),
