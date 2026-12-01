@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
@@ -61,6 +63,7 @@ class _CreateActivityTaskSheetContent extends StatefulWidget {
 class _CreateActivityTaskSheetContentState
     extends State<_CreateActivityTaskSheetContent> {
   late final TextEditingController _searchController;
+  Timer? _searchDebounce;
   final RxMap<String, TaskModel> _selected = <String, TaskModel>{}.obs;
   final Rx<_TaskFilter> _filter = _TaskFilter.all.obs;
 
@@ -78,9 +81,27 @@ class _CreateActivityTaskSheetContentState
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     widget.taskController.reset();
     super.dispose();
+  }
+
+  /// Searches 300 ms after the last keystroke; clearing the field empties
+  /// the list straight away.
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    final String query = value.trim();
+    void search() => widget.taskController.fetchTasks(
+      query: query,
+      isRefresh: true,
+      businessId: widget.businessId,
+    );
+    if (query.isEmpty) {
+      search();
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 300), search);
   }
 
   bool _matchesFilter(TaskModel item, _TaskFilter filter) {
@@ -199,13 +220,7 @@ class _CreateActivityTaskSheetContentState
                 hintTextColor: colorScheme.onSurfaceVariant,
                 showClearButton: true,
                 prefixIcon: exploreActivityFieldIcon(context, Icons.search),
-                onChanged: (value) {
-                  widget.taskController.fetchTasks(
-                    query: value.trim(),
-                    isRefresh: true,
-                    businessId: widget.businessId,
-                  );
-                },
+                onChanged: _onSearchChanged,
               ),
             ),
             Padding(
@@ -270,6 +285,25 @@ class _CreateActivityTaskSheetContentState
                 if (taskController.isLoading.value &&
                     taskController.taskList.isEmpty) {
                   return const Center(child: CircularProgressIndicator());
+                }
+
+                if (taskController.awaitingQuery.value) {
+                  return const EmptyState(
+                    icon: Icons.search_outlined,
+                    title: 'Search your activities',
+                    subtitle: 'Type the name of an event or route to add it',
+                    iconSize: 36,
+                  );
+                }
+
+                final String? error = taskController.errorMessage.value;
+                if (error != null && taskController.taskList.isEmpty) {
+                  return EmptyState(
+                    icon: Icons.error_outline,
+                    title: "Couldn't load activities",
+                    subtitle: error,
+                    iconSize: 36,
+                  );
                 }
 
                 if (visible.isEmpty) {

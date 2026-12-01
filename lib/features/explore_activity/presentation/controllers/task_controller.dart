@@ -18,6 +18,14 @@ class TaskController extends GetxController {
 
   String _searchQuery = '';
 
+  /// The search endpoint requires a query; until one is typed the sheet
+  /// shows a prompt instead of a misleading "No activities found".
+  final RxBool awaitingQuery = true.obs;
+
+  /// Bumped per request so a slow answer for an older keystroke can't
+  /// overwrite the results of a newer one.
+  int _generation = 0;
+
   Future<void> fetchTasks({
     bool isRefresh = false,
     String query = '',
@@ -29,9 +37,17 @@ class TaskController extends GetxController {
       taskList.clear();
     }
 
-    _searchQuery = query;
-    isLoading.value = true;
+    _searchQuery = query.trim();
+    final int generation = ++_generation;
     errorMessage.value = null;
+    awaitingQuery.value = _searchQuery.isEmpty;
+    if (_searchQuery.isEmpty) {
+      taskList.clear();
+      hasMore.value = false;
+      isLoading.value = false;
+      return;
+    }
+    isLoading.value = true;
 
     try {
       final model = await _service.searchTasks(
@@ -40,17 +56,23 @@ class TaskController extends GetxController {
         limit: _limit,
         businessId: businessId,
       );
+      if (generation != _generation) return;
       taskList.assignAll(model.activities);
       hasMore.value = model.meta.hasNextPage;
     } catch (e) {
+      if (generation != _generation) return;
       errorMessage.value = e.toString().replaceFirst('Exception: ', '');
     } finally {
-      isLoading.value = false;
+      if (generation == _generation) isLoading.value = false;
     }
   }
 
   Future<void> loadMoreTasks({String? businessId}) async {
-    if (!hasMore.value || isPaginationLoading.value) return;
+    if (_searchQuery.isEmpty ||
+        !hasMore.value ||
+        isPaginationLoading.value) {
+      return;
+    }
 
     isPaginationLoading.value = true;
     _currentPage++;
@@ -80,5 +102,7 @@ class TaskController extends GetxController {
     _currentPage = 1;
     hasMore.value = true;
     _searchQuery = '';
+    awaitingQuery.value = true;
+    _generation++;
   }
 }
