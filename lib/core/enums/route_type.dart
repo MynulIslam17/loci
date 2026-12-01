@@ -33,6 +33,20 @@ enum RouteType {
   }
 
 
+  /// Display-only label for an API value ("reservation_and_walk_in" →
+  /// "Reservation + Walk-in"). Unlike [fromString], an unknown value is never
+  /// shown as "Walk-in": it is made readable as-is ("pre_order" → "Pre order").
+  static String displayLabel(String? value) {
+    final String raw = (value ?? '').trim();
+    for (final RouteType type in RouteType.values) {
+      if (type.apiValue == raw) return type.label;
+    }
+    if (raw.isEmpty) return '';
+    final String words = raw.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
+    if (words.isEmpty) return '';
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
   static RouteType fromString(String? value) {
     switch (value) {
       case 'reservation': return RouteType.reservation;

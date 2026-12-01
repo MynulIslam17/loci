@@ -89,6 +89,18 @@ String formatUtcToLocalTime(String utcString) {
 
 
 
+/// Display-only: an event's date-time from the API (UTC ISO, e.g.
+/// "2026-12-02T03:30:00.000Z") in the device's time zone, e.g.
+/// "Wed, Dec 2, 2026 · 9:30 AM". The stored value is never changed. A value
+/// that isn't a date is shown as-is rather than hidden.
+String formatEventDateTime(String raw, {DateFormat? format}) {
+  final DateTime? parsed = DateTime.tryParse(raw.trim());
+  if (parsed == null) return raw.trim().isEmpty ? 'Date to be announced' : raw;
+  return (format ?? DateFormat("EEE, MMM d, yyyy '·' h:mm a")).format(
+    parsed.toLocal(),
+  );
+}
+
 /// Returns human-readable relative time
 /// Example Outputs:
 /// "Just now"        → if within a few seconds

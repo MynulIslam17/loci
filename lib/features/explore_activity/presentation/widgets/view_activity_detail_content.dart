@@ -206,9 +206,7 @@ class _RouteDetailContent extends StatelessWidget {
         Get.find<BusinessRouteDetailsController>().routeDetails.value!;
     final route = routeDetails.routeModel;
     final organizer = routeDetails.organizerBusiness;
-    final availabilityLabel = RouteType.fromString(
-      route.availabilityType,
-    ).label;
+    final availabilityLabel = RouteType.displayLabel(route.availabilityType);
 
     return ExploreActivityDetailScroll(
       children: [

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/enums/route_type.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/business_route_list_controller.dart';
 import 'package:loci/features/explore_activity/presentation/utils/explore_activity_search_focus.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_empty_sliver.dart';
@@ -100,7 +101,7 @@ class _ExploreActivityRoutesTabState extends State<ExploreActivityRoutesTab>
           description: route.details,
           location: route.location,
           openingTime: route.openingTime,
-          availabilityType: route.availabilityType,
+          availabilityType: RouteType.displayLabel(route.availabilityType),
           isPublic: route.isRoutePublic,
           onEdit: () async {
             final result = await widget.searchFocus.guard(
