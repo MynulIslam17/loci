@@ -51,6 +51,14 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
     final colors = context.colorScheme;
     final mapBottomClearance =
         MediaQuery.sizeOf(context).height * _sheetExtent + 12;
+    // Map strip left between the top bar and the sheet; the route fit
+    // must leave room for the route itself inside it.
+    final visibleMapHeight =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).top -
+        (controller.isNavigating.value ? 180 : 80) -
+        mapBottomClearance;
+    controller.fitPadding = (visibleMapHeight / 4).clamp(12.0, 72.0);
     return Scaffold(
       body: Stack(
         children: [
