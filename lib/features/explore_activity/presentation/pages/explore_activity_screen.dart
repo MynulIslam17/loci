@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/business_event_list_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/business_raffles_list_controller.dart';
@@ -32,6 +33,18 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
 
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+
+  /// The compact search field shown in the app bar once the page's own
+  /// search bar has scrolled away.
+  final _appBarSearchFocusNode = FocusNode();
+  final _outerScroll = ScrollController();
+
+  /// Scrolled past the page's search bar → offer search from the app bar.
+  bool _searchScrolledAway = false;
+  bool _appBarSearchOpen = false;
+
+  /// Height of the page's search bar block; past it, the bar is hidden.
+  static const double _searchBlockHeight = 64;
   late final ExploreActivitySearchFocus _searchFocus;
   Timer? _searchDebounce;
 
@@ -52,6 +65,7 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
     businessName = args?['businessName'] ?? '';
 
     _searchFocus = ExploreActivitySearchFocus(_searchFocusNode);
+    _outerScroll.addListener(_onOuterScroll);
 
     _loadTab(0);
 
@@ -71,6 +85,40 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
       setState(() {});
       _loadTab(_tabController.index);
     });
+  }
+
+  void _onOuterScroll() {
+    final bool away =
+        _outerScroll.hasClients && _outerScroll.offset > _searchBlockHeight - 8;
+    if (away == _searchScrolledAway) return;
+    setState(() {
+      _searchScrolledAway = away;
+      if (!away && _appBarSearchOpen) {
+        // Back at the top: the page's own search bar is visible again.
+        final bool wasTyping = _appBarSearchFocusNode.hasFocus;
+        _appBarSearchOpen = false;
+        if (wasTyping) _searchFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _openAppBarSearch() {
+    setState(() => _appBarSearchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _appBarSearchOpen) _appBarSearchFocusNode.requestFocus();
+    });
+  }
+
+  void _closeAppBarSearch() {
+    _appBarSearchFocusNode.unfocus();
+    setState(() => _appBarSearchOpen = false);
+  }
+
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _tabSearchQueries[_tabController.index] = '';
+    _searchController.clear();
+    _applySearchToTab(_tabController.index, '');
   }
 
   String get _searchHint {
@@ -130,6 +178,9 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _outerScroll.removeListener(_onOuterScroll);
+    _outerScroll.dispose();
+    _appBarSearchFocusNode.dispose();
     _searchFocusNode.dispose();
     _searchController.dispose();
     _tabController.dispose();
@@ -142,41 +193,96 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: const CustomAppbar(title: 'Explore Activities'),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: CustomTextField(
-              controller: _searchController,
-              focusNode: _searchFocusNode,
-              onChanged: _onSearchChanged,
-              textInputAction: TextInputAction.search,
-              onFieldSubmitted: (v) => _submitSearch(v),
-              showClearButton: true,
-              onClear: () {
-                _searchDebounce?.cancel();
-                _tabSearchQueries[_tabController.index] = '';
-                _searchController.clear();
-                _applySearchToTab(_tabController.index, '');
-              },
-              borderColor: colorScheme.outline,
-              hintText: _searchHint,
-              hintTextColor: colorScheme.onSurfaceVariant,
-              textColor: colorScheme.onSurface,
-              suffixIcon: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => _submitSearch(_searchController.text),
-                child: Icon(
-                  Icons.search,
-                  color: colorScheme.primary,
+      appBar: CustomAppbar(
+        title: 'Explore Activities',
+        titleWidget: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SizeTransition(
+              sizeFactor: animation,
+              axis: Axis.horizontal,
+              alignment: AlignmentDirectional.centerEnd,
+              child: child,
+            ),
+          ),
+          child: _appBarSearchOpen
+              ? _AppBarSearchField(
+                  key: const ValueKey('search'),
+                  controller: _searchController,
+                  focusNode: _appBarSearchFocusNode,
+                  hintText: _searchHint,
+                  onChanged: _onSearchChanged,
+                  onSubmitted: _submitSearch,
+                  onClear: _clearSearch,
+                )
+              : Text(
+                  'Explore Activities',
+                  key: const ValueKey('title'),
+                  style: AppTextStyle.textLg(
+                    color: colorScheme.onSurface,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+        ),
+        actions: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: animation,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: _appBarSearchOpen
+                ? TextButton(
+                    key: const ValueKey('cancel'),
+                    onPressed: _closeAppBarSearch,
+                    child: const Text('Cancel'),
+                  )
+                : _searchScrolledAway
+                ? IconButton(
+                    key: const ValueKey('icon'),
+                    tooltip: _searchHint,
+                    icon: Icon(
+                      Icons.search_rounded,
+                      color: colorScheme.onSurface,
+                    ),
+                    onPressed: _openAppBarSearch,
+                  )
+                : const SizedBox(key: ValueKey('none'), width: 8),
+          ),
+        ],
+      ),
+      body: NestedScrollView(
+        controller: _outerScroll,
+        headerSliverBuilder: (context, innerBoxIsScrolled) => [
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: _searchBlockHeight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: CustomTextField(
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  onChanged: _onSearchChanged,
+                  textInputAction: TextInputAction.search,
+                  onFieldSubmitted: (v) => _submitSearch(v),
+                  showClearButton: true,
+                  onClear: _clearSearch,
+                  borderColor: colorScheme.outline,
+                  hintText: _searchHint,
+                  hintTextColor: colorScheme.onSurfaceVariant,
+                  textColor: colorScheme.onSurface,
+                  suffixIcon: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => _submitSearch(_searchController.text),
+                    child: Icon(Icons.search, color: colorScheme.primary),
+                  ),
                 ),
               ),
             ),
           ),
-          Expanded(
-            child: NestedScrollView(
-        headerSliverBuilder: (context, innerBoxIsScrolled) => [
           SliverToBoxAdapter(
             child: ExploreActivityHeader(
               businessId: businessId,
@@ -218,8 +324,85 @@ class _ExploreActivityScreenState extends State<ExploreActivityScreen>
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Compact pill search field that lives in the app bar.
+class _AppBarSearchField extends StatelessWidget {
+  const _AppBarSearchField({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.hintText,
+    required this.onChanged,
+    required this.onSubmitted,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String hintText;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    return SizedBox(
+      height: 40,
+      child: TextField(
+        controller: controller,
+        focusNode: focusNode,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        textInputAction: TextInputAction.search,
+        style: AppTextStyle.textSm(color: colorScheme.onSurface),
+        cursorColor: colorScheme.primary,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hintText,
+          hintStyle: AppTextStyle.textSm(color: colorScheme.onSurfaceVariant),
+          filled: true,
+          fillColor: colorScheme.surfaceContainerHigh,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 20,
+            color: colorScheme.primary,
           ),
-        ],
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Clear',
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    onPressed: onClear,
+                  ),
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(999),
+            borderSide: BorderSide(
+              color: colorScheme.outline.withValues(alpha: .5),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(999),
+            borderSide: BorderSide(
+              color: colorScheme.outline.withValues(alpha: .5),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(999),
+            borderSide: BorderSide(color: colorScheme.primary, width: 1.4),
+          ),
+        ),
       ),
     );
   }

@@ -12,9 +12,13 @@ class CustomAppbar extends StatelessWidget implements PreferredSizeWidget {
     this.centerTitle,
     this.bottom,
     this.elevation,
+    this.titleWidget,
   });
 
   final String title;
+
+  /// Replaces the [title] text when set (e.g. a search field).
+  final Widget? titleWidget;
   final List<Widget>? actions;
   final Widget? leading;
   final bool? centerTitle;
@@ -28,13 +32,15 @@ class CustomAppbar extends StatelessWidget implements PreferredSizeWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return AppBar(
-      title: Text(
-        title,
-        style: AppTextStyle.textLg(
-          color: colors.onSurface,
-          weight: FontWeight.w700,
-        ),
-      ),
+      title:
+          titleWidget ??
+          Text(
+            title,
+            style: AppTextStyle.textLg(
+              color: colors.onSurface,
+              weight: FontWeight.w700,
+            ),
+          ),
       centerTitle: centerTitle ?? isIOS,
       leading: leading,
       actions: actions,
