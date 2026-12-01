@@ -49,6 +49,12 @@ class LiveNavigationController extends GetxController {
   double _routeDurationSeconds = 0;
   int _requestId = 0;
   int _offRouteSamples = 0;
+
+  /// How far the user was from the route when it was calculated. Routes
+  /// start at the nearest road, so a user inside a block or a park begins
+  /// "off route"; only moving further away than that counts as a wrong
+  /// turn. Cleared once the user reaches the route.
+  double _routeEntryGap = 0;
   DateTime? _lastReroute;
   bool _closed = false;
   bool _arrived = false;
@@ -320,6 +326,7 @@ class LiveNavigationController extends GetxController {
         LatLng(position.latitude, position.longitude),
         _routePoints,
       );
+      _routeEntryGap = match?.distanceMeters ?? 0;
       if (match != null) _updateProgress(position, match);
       if (!isNavigating.value) fitRoute();
     } catch (error) {
@@ -362,15 +369,22 @@ class LiveNavigationController extends GetxController {
     }
     final onRoute =
         match.distanceMeters <= math.max(35, position.accuracy * 1.5);
-    // Off the route (GPS noise, or starting inside a building or park away
-    // from the road): keep what is drawn. If nothing is drawn yet, draw the
-    // whole route so it never stays blank.
-    if (!onRoute && polylines.isNotEmpty) return;
+    final userPoint = LatLng(position.latitude, position.longitude);
+    // Off the route (GPS noise, a wrong turn, or starting inside a building
+    // or park away from the road): keep the route as drawn and only move the
+    // dotted link so it leads from the user back to the route. If nothing
+    // is drawn yet, draw the whole route so it never stays blank.
+    if (!onRoute && polylines.isNotEmpty) {
+      polylines.assignAll({
+        ...polylines.where((line) => line.polylineId.value != 'to_route'),
+        _connector('to_route', userPoint, match.point),
+      });
+      return;
+    }
     final remaining = onRoute
         ? <LatLng>[match.point, ..._routePoints.skip(match.segmentIndex + 1)]
         : _routePoints;
     if (remaining.length < 2) return;
-    final userPoint = LatLng(position.latitude, position.longitude);
     final destination = LatLng(destLat, destLng);
     polylines.assignAll({
       // Dotted links so the line visibly runs from the user to the pin:
@@ -460,7 +474,9 @@ class LiveNavigationController extends GetxController {
         _arrived) {
       return;
     }
-    final threshold = math.max(40.0, position.accuracy * 1.5);
+    final baseThreshold = math.max(40.0, position.accuracy * 1.5);
+    if (match.distanceMeters <= baseThreshold) _routeEntryGap = 0;
+    final threshold = math.max(baseThreshold, _routeEntryGap + 25);
     if (match.distanceMeters <= threshold) {
       _offRouteSamples = 0;
       return;
@@ -468,7 +484,7 @@ class LiveNavigationController extends GetxController {
     if (++_offRouteSamples < 3) return;
     final now = DateTime.now();
     if (_lastReroute != null &&
-        now.difference(_lastReroute!) < const Duration(seconds: 20)) {
+        now.difference(_lastReroute!) < const Duration(seconds: 8)) {
       return;
     }
     _offRouteSamples = 0;

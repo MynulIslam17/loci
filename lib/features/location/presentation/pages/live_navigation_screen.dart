@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:loci/core/theme/theme_extention.dart';
@@ -15,6 +16,9 @@ class LiveNavigationScreen extends StatefulWidget {
   State<LiveNavigationScreen> createState() => _LiveNavigationScreenState();
 }
 
+/// What the reroute pill shows.
+enum _RerouteNotice { rerouting, updated }
+
 class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
   late final LiveNavigationController _controller;
 
@@ -22,16 +26,54 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
   double _sheetHeight = 0;
   Timer? _fitAfterResize;
 
+  // A reroute usually returns in well under a second, so the notice is held
+  // long enough to be read, then confirms the new route.
+  static const Duration _minRerouteNotice = Duration(milliseconds: 1500);
+  static const Duration _routeUpdatedNotice = Duration(milliseconds: 2500);
+  _RerouteNotice? _rerouteNotice;
+  DateTime? _rerouteStartedAt;
+  Timer? _noticeTimer;
+  Worker? _rerouteWorker;
+
   @override
   void initState() {
     super.initState();
     _controller = Get.find<LiveNavigationController>();
+    _rerouteWorker = ever<bool>(_controller.isRerouting, _onRerouting);
   }
 
   @override
   void dispose() {
     _fitAfterResize?.cancel();
+    _noticeTimer?.cancel();
+    _rerouteWorker?.dispose();
     super.dispose();
+  }
+
+  void _onRerouting(bool active) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    if (active) {
+      _rerouteStartedAt = DateTime.now();
+      HapticFeedback.mediumImpact();
+      setState(() => _rerouteNotice = _RerouteNotice.rerouting);
+      return;
+    }
+    final shown = DateTime.now().difference(
+      _rerouteStartedAt ?? DateTime.now(),
+    );
+    final remaining = _minRerouteNotice - shown;
+    _noticeTimer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
+      if (!mounted) return;
+      // A failed reroute is explained in the panel; just drop the pill.
+      final bool updated =
+          _controller.routeError.value == null && _controller.hasRoute;
+      setState(() => _rerouteNotice = updated ? _RerouteNotice.updated : null);
+      if (!updated) return;
+      _noticeTimer = Timer(_routeUpdatedNotice, () {
+        if (mounted) setState(() => _rerouteNotice = null);
+      });
+    });
   }
 
   void _onSheetHeight(double height) {
@@ -226,21 +268,43 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
                   }),
                   // Off route: recalculate without blocking the map or the
                   // Stop button.
-                  Obx(
-                    () => AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: controller.isRerouting.value
-                          ? Padding(
-                              key: const ValueKey('rerouting'),
-                              padding: const EdgeInsets.only(top: 10),
-                              child: _StatusPill(
-                                color: colors.primary,
-                                foreground: colors.onPrimary,
-                                label: 'Off route · Rerouting…',
-                              ),
-                            )
-                          : const SizedBox.shrink(key: ValueKey('on-route')),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SizeTransition(
+                        sizeFactor: animation,
+                        alignment: Alignment.topCenter,
+                        child: child,
+                      ),
                     ),
+                    child: switch (_rerouteNotice) {
+                      _RerouteNotice.rerouting => Padding(
+                        key: const ValueKey('rerouting'),
+                        padding: const EdgeInsets.only(top: 10),
+                        child: _StatusPill(
+                          color: colors.primary,
+                          foreground: colors.onPrimary,
+                          label: 'Off route · Rerouting…',
+                        ),
+                      ),
+                      _RerouteNotice.updated => Padding(
+                        key: const ValueKey('updated'),
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Obx(
+                          () => _StatusPill(
+                            color: colors.primary,
+                            foreground: colors.onPrimary,
+                            icon: Icons.check_circle_rounded,
+                            label: controller.estimatedDuration.value == '--'
+                                ? 'New route'
+                                : 'New route · '
+                                      '${controller.estimatedDuration.value}',
+                          ),
+                        ),
+                      ),
+                      null => const SizedBox.shrink(key: ValueKey('none')),
+                    },
                   ),
                 ],
               ),
@@ -286,11 +350,15 @@ class _StatusPill extends StatelessWidget {
     required this.color,
     required this.foreground,
     required this.label,
+    this.icon,
   });
 
   final Color color;
   final Color foreground;
   final String label;
+
+  /// Shown instead of the spinner (e.g. a check once the route is ready).
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -311,11 +379,17 @@ class _StatusPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
-          ),
+          if (icon != null)
+            Icon(icon, size: 16, color: foreground)
+          else
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: foreground,
+              ),
+            ),
           const SizedBox(width: 8),
           Text(
             label,
