@@ -27,6 +27,11 @@ class NavigationRouteSheet extends StatefulWidget {
 class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
   bool _expanded = false;
 
+  // Last route figures shown, kept on screen (dimmed) while a new route
+  // loads after a mode switch so the panel doesn't flash "Finding route…".
+  String? _lastDuration;
+  String? _lastDistance;
+
   void _setExpanded(bool value) {
     if (value != _expanded) setState(() => _expanded = value);
   }
@@ -71,6 +76,13 @@ class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
                   controller.isLoading.value || controller.isRouteLoading.value;
               final String? error =
                   controller.locationError.value ?? controller.routeError.value;
+              if (duration != '--' && duration.trim().isNotEmpty) {
+                _lastDuration = duration;
+                _lastDistance = distance;
+              } else if (error != null) {
+                _lastDuration = null;
+                _lastDistance = null;
+              }
 
               return Column(
                 mainAxisSize: MainAxisSize.min,
@@ -92,6 +104,8 @@ class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
                             child: _Summary(
                               duration: duration,
                               distance: distance,
+                              previousDuration: _lastDuration,
+                              previousDistance: _lastDistance,
                               mode: mode,
                               loading: loading,
                               hasError: error != null,
@@ -186,11 +200,15 @@ class _Summary extends StatelessWidget {
     required this.mode,
     required this.loading,
     required this.hasError,
+    this.previousDuration,
+    this.previousDistance,
     this.trailing,
   });
 
   final String duration;
   final String distance;
+  final String? previousDuration;
+  final String? previousDistance;
   final String mode;
   final bool loading;
   final bool hasError;
@@ -199,54 +217,72 @@ class _Summary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final bool hasRoute = duration != '--' && duration.trim().isNotEmpty;
-    final String headline = hasRoute
+    final bool fresh = duration != '--' && duration.trim().isNotEmpty;
+    // A reload with an earlier route: keep its figures, dimmed.
+    final bool stale = !fresh && loading && previousDuration != null;
+    final bool hasRoute = fresh || stale;
+    final String shownDistance = fresh ? distance : (previousDistance ?? '--');
+    final String headline = fresh
         ? duration
+        : stale
+        ? previousDuration!
         : loading
         ? 'Finding route…'
         : hasError
         ? 'No route yet'
         : '--';
     final String modeLabel = mode == 'walking' ? 'Walking' : 'Riding';
-    final String subline = hasRoute && distance != '--'
-        ? '$distance · $modeLabel'
+    final String subline = hasRoute && shownDistance != '--'
+        ? '$shownDistance · $modeLabel'
         : modeLabel;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Text(
-                  headline,
-                  key: ValueKey(headline),
+          child: AnimatedOpacity(
+            opacity: stale ? 0.45 : 1,
+            duration: const Duration(milliseconds: 180),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedSwitcher(
+                  // Fade through: the old value fades out before the new
+                  // one fades in, so two numbers never overlap.
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: const Interval(0.5, 1, curve: Curves.easeOut),
+                  switchOutCurve: const Interval(0.5, 1, curve: Curves.easeIn),
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...previous, ?current],
+                  ),
+                  child: Text(
+                    headline,
+                    key: ValueKey(headline),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: hasRoute ? 26 : 20,
+                      height: 1.15,
+                      fontWeight: FontWeight.w800,
+                      color: hasRoute ? colors.primary : colors.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: hasRoute ? 26 : 20,
-                    height: 1.15,
-                    fontWeight: FontWeight.w800,
-                    color: hasRoute ? colors.primary : colors.onSurface,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subline,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         if (trailing != null) ...[const SizedBox(width: 12), trailing!],
@@ -255,38 +291,79 @@ class _Summary extends StatelessWidget {
   }
 }
 
-/// Compact segmented switch between walking and riding.
+/// Segmented Walk / Ride switch with a single thumb that slides between
+/// the options (nothing fades, so it never flashes).
 class _ModeToggle extends StatelessWidget {
   const _ModeToggle({required this.mode, required this.onChanged});
 
   final String mode;
   final ValueChanged<String> onChanged;
 
+  static const double _segmentWidth = 80;
+  static const double _height = 36;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool walking = mode == 'walking';
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: colors.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ModeSegment(
-            icon: Icons.directions_walk_rounded,
-            label: 'Walk',
-            selected: mode == 'walking',
-            onTap: () => onChanged('walking'),
-          ),
-          _ModeSegment(
-            icon: Icons.two_wheeler_rounded,
-            label: 'Ride',
-            selected: mode == 'twoWheeler',
-            onTap: () => onChanged('twoWheeler'),
-          ),
-        ],
+      child: SizedBox(
+        width: _segmentWidth * 2,
+        height: _height,
+        child: Stack(
+          children: [
+            AnimatedAlign(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: walking ? Alignment.centerLeft : Alignment.centerRight,
+              child: Container(
+                width: _segmentWidth,
+                height: _height,
+                decoration: BoxDecoration(
+                  // Light: a raised white thumb. Dark: the surface is the
+                  // darkest tone, so tint the thumb with the brand colour.
+                  color: isDark
+                      ? colors.primary.withValues(alpha: 0.22)
+                      : colors.surface,
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: isDark
+                      ? null
+                      : const [
+                          BoxShadow(
+                            color: Color(0x1F000000),
+                            blurRadius: 6,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                _ModeSegment(
+                  icon: Icons.directions_walk_rounded,
+                  label: 'Walk',
+                  selected: walking,
+                  width: _segmentWidth,
+                  onTap: () => onChanged('walking'),
+                ),
+                _ModeSegment(
+                  icon: Icons.two_wheeler_rounded,
+                  label: 'Ride',
+                  selected: !walking,
+                  width: _segmentWidth,
+                  onTap: () => onChanged('twoWheeler'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -297,12 +374,14 @@ class _ModeSegment extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.selected,
+    required this.width,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
+  final double width;
   final VoidCallback onTap;
 
   @override
@@ -315,44 +394,31 @@ class _ModeSegment extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: selected ? null : onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            // Light: a raised white chip. Dark: the surface is the darkest
-            // tone, so tint the chip with the brand colour instead.
-            color: !selected
-                ? Colors.transparent
-                : Theme.of(context).brightness == Brightness.dark
-                ? colors.primary.withValues(alpha: 0.22)
-                : colors.surface,
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: selected
-                ? const [
-                    BoxShadow(
-                      color: Color(0x1F000000),
-                      blurRadius: 6,
-                      offset: Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
+        // Tapping the selected mode does nothing, but still claims the tap
+        // so it can't fall through and toggle the panel.
+        onTap: selected ? () {} : onTap,
+        child: SizedBox(
+          width: width,
+          height: double.infinity,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(icon, size: 18, color: foreground),
               const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: foreground,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: foreground,
+                  ),
                 ),
               ),
             ],
