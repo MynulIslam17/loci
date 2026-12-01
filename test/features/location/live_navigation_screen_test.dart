@@ -19,22 +19,31 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Retry route'), findsOneWidget);
-    expect(find.byIcon(Icons.directions_walk), findsOneWidget);
-    Get.find<LiveNavigationController>().remainingDistance.value = '1.2 km';
+    expect(find.byIcon(Icons.directions_walk_rounded), findsOneWidget);
+    final controller = Get.find<LiveNavigationController>();
+    controller.estimatedDuration.value = '15 min';
+    controller.remainingDistance.value = '1.2 km';
     await tester.pump();
-    expect(find.text('1.2 km'), findsOneWidget);
+    expect(find.text('15 min'), findsOneWidget);
+    expect(find.text('1.2 km · Walking'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
+    // Drag up expands the panel; drag down collapses it again. The action
+    // button stays visible in both states.
     final sheet = find.byType(NavigationRouteSheet);
     final initialHeight = tester.getSize(sheet).height;
-    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    // The test destination is named "Destination": only the top bar shows
+    // it while collapsed; expanded adds the label and the title.
+    expect(find.text('Destination'), findsOneWidget);
+    await tester.fling(find.text('15 min'), const Offset(0, -200), 800);
     await tester.pumpAndSettle();
     expect(tester.getSize(sheet).height, greaterThan(initialHeight));
+    expect(find.text('Destination'), findsNWidgets(3));
     expect(find.text('Retry route'), findsOneWidget);
 
-    await tester.drag(find.byType(ListView), const Offset(0, 500));
+    await tester.fling(find.text('15 min'), const Offset(0, 200), 800);
     await tester.pumpAndSettle();
-    expect(tester.getSize(sheet).height, lessThan(initialHeight));
+    expect(tester.getSize(sheet).height, initialHeight);
     expect(find.text('Retry route'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     Get.reset();
