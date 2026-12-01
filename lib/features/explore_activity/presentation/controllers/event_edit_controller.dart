@@ -14,6 +14,23 @@ import 'package:loci/features/explore_activity/presentation/controllers/business
 import 'package:loci/features/explore_activity/presentation/controllers/explore_activity_edit_form.dart';
 import 'package:loci/features/location/data/models/picked_location_model.dart';
 
+/// The event start to send after an edit, or null to leave it unchanged.
+///
+/// The start is one instant (day + time) stored as UTC, exactly as create
+/// sends it. It is resent when either part changes: the date picker alone
+/// returns midnight, and a new time must move the stored start too.
+@visibleForTesting
+String? eventStartToSave({
+  required bool dateChanged,
+  required bool timeChanged,
+  required DateTime? day,
+  required TimeOfDay? time,
+}) {
+  if (!dateChanged && !timeChanged) return null;
+  if (day == null || time == null) return null;
+  return combineToUtcIso(day, time);
+}
+
 class EventEditController extends GetxController {
   EventEditController(this._service);
 
@@ -281,9 +298,12 @@ class EventEditController extends GetxController {
       eventTime: timeController.text != _initialData!['time']
           ? timeController.text
           : null,
-      eventDate: dateController.text != _initialData!['date']
-          ? selectedDate.value?.toUtc().toIso8601String()
-          : null,
+      eventDate: eventStartToSave(
+        dateChanged: dateController.text != _initialData!['date'],
+        timeChanged: timeController.text != _initialData!['time'],
+        day: selectedDate.value,
+        time: selectedTime.value,
+      ),
       banner: bannerImage.value,
     );
 
