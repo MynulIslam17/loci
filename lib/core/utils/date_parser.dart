@@ -58,6 +58,20 @@ class DateParserHelper {
     return "${date.day} ${months[date.month - 1]}";
   }
 
+  /// Date range from two UTC ISO timestamps (as the API sends them), shown
+  /// in the device's local time: "1 Dec - 3 Dec". Returns [fallback] when
+  /// either value is missing or not a date.
+  static String localShortDateRange(
+    String? startIso,
+    String? endIso, {
+    String fallback = '',
+  }) {
+    final DateTime? start = DateTime.tryParse(startIso?.trim() ?? '');
+    final DateTime? end = DateTime.tryParse(endIso?.trim() ?? '');
+    if (start == null || end == null) return fallback;
+    return '${shortDate(start.toLocal())} - ${shortDate(end.toLocal())}';
+  }
+
 
 
   /// ✅ Get full day name (Monday, Tuesday, etc.)

@@ -108,7 +108,11 @@ class CouponUploadCard extends StatelessWidget {
     final String source = hasLocalFile ? file!.path : imageUrl!;
 
     final isPdf = source.toLowerCase().endsWith(".pdf");
-    final fileName = source.split("/").last;
+    // Storage file names are generated ids (e.g. "2f23455d-….jpg"), so show
+    // what the image is rather than its file name.
+    final String fileName = hasLocalFile
+        ? (isPdf ? 'New prize file' : 'New prize image')
+        : (isPdf ? 'Current prize file' : 'Current prize image');
     final fileColor = isPdf ? Colors.red : colorScheme.primary;
 
     /// ================= UPLOADED STATE =================
@@ -193,9 +197,7 @@ class CouponUploadCard extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  hasNetworkFile
-                                      ? "Uploaded (API)"
-                                      : "Coupon uploaded",
+                                  hasLocalFile ? 'Selected' : 'Uploaded',
                                   style: AppTextStyle.textXs(
                                     color: colorScheme.onSurfaceVariant,
                                   ),

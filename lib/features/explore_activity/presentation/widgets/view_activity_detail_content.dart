@@ -343,9 +343,11 @@ class _RaffleDetailContent extends StatelessWidget {
     final sponsor = rafflesDetails.sponsor;
     final colorScheme = context.colorScheme;
 
-    final dateRange =
-        '${DateParserHelper.shortDate(DateTime.parse(raffle.startDate))} - '
-        '${DateParserHelper.shortDate(DateTime.parse(raffle.endDate))}';
+    final dateRange = DateParserHelper.localShortDateRange(
+      raffle.startDate,
+      raffle.endDate,
+      fallback: 'Dates not set',
+    );
 
     return ExploreActivityDetailScroll(
       children: [
