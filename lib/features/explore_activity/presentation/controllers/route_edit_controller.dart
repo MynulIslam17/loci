@@ -15,6 +15,18 @@ import 'package:loci/features/routes/data/models/route_detail_model.dart';
 import 'package:loci/features/routes/data/models/route_list_model.dart';
 import 'package:loci/features/location/data/models/picked_location_model.dart';
 
+/// The availability to send after an edit, or null to leave it unchanged.
+///
+/// Compared with the value the form opened with (as the Update button's
+/// change check does), not the raw server string: a value the app doesn't
+/// know opens as Walk-in, and must not be overwritten unless the user picks
+/// an option.
+@visibleForTesting
+RouteType? availabilityToSave({
+  required RouteType? current,
+  required RouteType? initial,
+}) => current != initial ? current : null;
+
 class RouteEditController extends GetxController {
   RouteEditController(this._service);
 
@@ -234,10 +246,10 @@ class RouteEditController extends GetxController {
       isPublic: isPublic.value != (_initialData!['isPublic'] as bool)
           ? isPublic.value
           : null,
-      availabilityType:
-          availabilityType.value?.apiValue != route.availabilityType
-          ? availabilityType.value
-          : null,
+      availabilityType: availabilityToSave(
+        current: availabilityType.value,
+        initial: _initialData!['availabilityType'] as RouteType?,
+      ),
       openingTime: timeController.text != _initialData!['time']
           ? timeController.text
           : null,
