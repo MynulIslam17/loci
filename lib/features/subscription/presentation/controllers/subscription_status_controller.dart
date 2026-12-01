@@ -56,6 +56,18 @@ class SubscriptionStatusController extends GetxController
   int _generation = 0;
   StreamSubscription<Object?>? _sessionSub;
 
+  /// Re-checks the plan when it ends while the app stays open (expiry,
+  /// cancellation or renewal), so the UI doesn't wait for the next resume.
+  Timer? _endTimer;
+  int _lateEndChecks = 0;
+
+  /// How long after the end date to ask; the server needs a moment to switch.
+  static const Duration endCheckDelay = Duration(seconds: 30);
+
+  /// While the server still reports a plan whose end date has passed.
+  static const Duration lateEndRetry = Duration(minutes: 1);
+  static const int maxLateEndChecks = 5;
+
   String? get businessId => _businessId;
 
   /// `200` with `data: null` → free plan.
@@ -90,11 +102,15 @@ class SubscriptionStatusController extends GetxController
   void onClose() {
     if (_observeLifecycle) WidgetsBinding.instance.removeObserver(this);
     _sessionSub?.cancel();
+    _endTimer?.cancel();
     super.onClose();
   }
 
   /// Clears cached status (logout / account switch).
   void clear() {
+    _endTimer?.cancel();
+    _endTimer = null;
+    _lateEndChecks = 0;
     _generation++;
     _inFlight = null;
     isLoading.value = false;
@@ -141,6 +157,7 @@ class SubscriptionStatusController extends GetxController
       subscription.value = result;
       hasLoaded.value = true;
       errorMessage.value = null;
+      _scheduleEndCheck(result);
     } catch (e) {
       if (!current()) return;
       // Network error ≠ free plan: keep the last known status. Re-resolve the
@@ -154,6 +171,39 @@ class SubscriptionStatusController extends GetxController
     } finally {
       if (current()) isLoading.value = false;
     }
+  }
+
+  void _scheduleEndCheck(MySubscriptionModel? sub) {
+    _endTimer?.cancel();
+    _endTimer = null;
+    final Duration? wait = endCheckDelayFor(
+      sub,
+      now: DateTime.now(),
+      lateChecksDone: _lateEndChecks,
+    );
+    if (wait == null) {
+      _lateEndChecks = 0;
+      return;
+    }
+    final DateTime? end = DateTime.tryParse(sub?.accessEndsAt ?? '');
+    _lateEndChecks = end != null && end.isAfter(DateTime.now())
+        ? 0
+        : _lateEndChecks + 1;
+    _endTimer = Timer(wait, () => unawaited(reload(force: true)));
+  }
+
+  /// When to re-check [sub] for its end, or null for no check (Free, no end
+  /// date, or the server kept reporting an ended plan for a few minutes).
+  /// Pure for testing.
+  static Duration? endCheckDelayFor(
+    MySubscriptionModel? sub, {
+    required DateTime now,
+    int lateChecksDone = 0,
+  }) {
+    final DateTime? end = DateTime.tryParse(sub?.accessEndsAt ?? '');
+    if (sub == null || end == null) return null;
+    if (end.isAfter(now)) return end.difference(now) + endCheckDelay;
+    return lateChecksDone < maxLateEndChecks ? lateEndRetry : null;
   }
 
   /// Subscription is owner-level, so any business the signed-in user OWNS

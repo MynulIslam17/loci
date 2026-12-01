@@ -122,4 +122,31 @@ void main() {
       'You need 10 credits, you have 3.',
     );
   });
+
+  test('fallback text picks the right sheet', () {
+    for (final String m in <String>[
+      'Insufficient Spotlight credits.',
+      'Not enough Spotlight credits to submit this ad',
+      'You have 5 credits remaining; 10 credits required',
+    ]) {
+      expect(UpgradeRequiredSheet.kindForMessage(m), UpgradeSheetKind.credits, reason: m);
+    }
+    for (final String m in <String>[
+      'An active subscription is required for this action.',
+      'Your plan does not include raffles. Upgrade to continue.',
+    ]) {
+      expect(UpgradeRequiredSheet.kindForMessage(m), UpgradeSheetKind.paywall, reason: m);
+    }
+  });
+
+  testWidgets('legacy text fallback: a credits error opens the credits sheet, not the paywall', (tester) async {
+    await pumpApp(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 3)));
+    SnackbarService.error('Insufficient Spotlight credits.');
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('Not enough Spotlight credits'), findsOneWidget);
+    Get.back();
+    await tester.pumpAndSettle();
+  });
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/features/my_business/data/models/submit_ad_request_model.dart';
 import 'package:loci/features/my_business/domain/services/my_business_service.dart';
+import 'package:loci/features/subscription/data/models/plan_rejection.dart';
 import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
 import 'package:uuid/uuid.dart';
 
@@ -207,6 +208,11 @@ class CreateAdController extends GetxController {
 
   /// Validates the form and submits via [MyBusinessService]. Returns true on success.
   Future<bool> submit() async {
+    // Ignore double taps while a submission is in flight.
+    if (isLoading.value) return false;
+    // Never re-show the previous attempt's error (e.g. a credits rejection,
+    // which would reopen the paywall on a plain validation failure).
+    errorMessage.value = null;
     final scheduleError = _validateSchedule();
     imageError.value =
         adBanner.value == null ? 'Please select an ad banner' : null;
@@ -222,9 +228,6 @@ class CreateAdController extends GetxController {
       errorMessage.value = 'Choose the business this ad is for.';
       return false;
     }
-    // Ignore double taps while a submission is in flight.
-    if (isLoading.value) return false;
-
     final end = _combinedEnd()!;
     final start = _combinedStart();
 
@@ -257,6 +260,14 @@ class CreateAdController extends GetxController {
         Get.find<SubscriptionStatusController>().reload();
       }
       return true;
+    } on PlanRejectionException catch (e) {
+      // Nothing was created or charged. After the user upgrades or gets
+      // credits, the retry is a new submission, so it must not reuse a key
+      // the server may have stored with this rejection.
+      _idempotencyKey = null;
+      _idempotencyFingerprint = null;
+      errorMessage.value = e.message;
+      return false;
     } catch (e) {
       errorMessage.value = e.toString().replaceFirst('Exception: ', '');
       return false;

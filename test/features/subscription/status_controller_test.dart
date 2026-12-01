@@ -168,4 +168,102 @@ void main() {
     expect(c.businessId, 'biz-new');
     expect(c.errorMessage.value, isNull);
   });
+
+  group('plan end while the app stays open', () {
+    MySubscriptionModel endingAt(DateTime end) => MySubscriptionModel.fromJson(
+      <String, dynamic>{
+        'status': 'active',
+        'planId': 'monthly',
+        'planName': 'Monthly',
+        'provider': 'apple',
+        'cancelAtPeriodEnd': true,
+        'currentPeriodEnd': end.toUtc().toIso8601String(),
+      },
+    );
+    final DateTime now = DateTime.utc(2026, 12, 1, 10);
+
+    test('delay rules', () {
+      expect(SubscriptionStatusController.endCheckDelayFor(null, now: now), isNull);
+      expect(
+        SubscriptionStatusController.endCheckDelayFor(activeSubscription(), now: now),
+        isNull,
+        reason: 'no end date',
+      );
+      expect(
+        SubscriptionStatusController.endCheckDelayFor(
+          endingAt(now.add(const Duration(minutes: 5))),
+          now: now,
+        ),
+        const Duration(minutes: 5) + SubscriptionStatusController.endCheckDelay,
+      );
+      // Ended but the server still says active → retry a few times, then stop.
+      final MySubscriptionModel late = endingAt(now.subtract(const Duration(seconds: 10)));
+      expect(
+        SubscriptionStatusController.endCheckDelayFor(late, now: now, lateChecksDone: 0),
+        SubscriptionStatusController.lateEndRetry,
+      );
+      expect(
+        SubscriptionStatusController.endCheckDelayFor(
+          late,
+          now: now,
+          lateChecksDone: SubscriptionStatusController.maxLateEndChecks,
+        ),
+        isNull,
+      );
+    });
+
+    // testWidgets runs timers on a fake clock that tester.pump advances.
+    testWidgets('reloads after the end and drops to Free without a resume', (
+      WidgetTester tester,
+    ) async {
+      service.subscriptionResult = endingAt(
+        DateTime.now().add(const Duration(minutes: 3)),
+      );
+      final SubscriptionStatusController c = build();
+      await tester.pump();
+      expect(c.subscription.value, isNotNull);
+      final int calls = service.statusCalls;
+
+      service.subscriptionResult = null; // the server switched to Free
+      await tester.pump(const Duration(minutes: 2));
+      expect(service.statusCalls, calls, reason: 'not before the end');
+      await tester.pump(const Duration(minutes: 2));
+      expect(service.statusCalls, calls + 1);
+      expect(c.isFree, isTrue);
+
+      await tester.pump(const Duration(hours: 1));
+      expect(service.statusCalls, calls + 1, reason: 'Free: nothing to watch');
+    });
+
+    testWidgets('server slow to switch: retries a few times, then stops', (
+      WidgetTester tester,
+    ) async {
+      service.subscriptionResult = endingAt(
+        DateTime.now().subtract(const Duration(seconds: 1)),
+      );
+      build();
+      await tester.pump();
+      final int calls = service.statusCalls;
+      for (int i = 0; i < 60; i++) {
+        await tester.pump(const Duration(minutes: 1));
+      }
+      expect(
+        service.statusCalls,
+        calls + SubscriptionStatusController.maxLateEndChecks,
+      );
+    });
+
+    testWidgets('logout cancels the pending check', (WidgetTester tester) async {
+      service.subscriptionResult = endingAt(
+        DateTime.now().add(const Duration(minutes: 3)),
+      );
+      final SubscriptionStatusController c = build();
+      await tester.pump();
+      canAccess = false;
+      c.clear();
+      final int calls = service.statusCalls;
+      await tester.pump(const Duration(minutes: 10));
+      expect(service.statusCalls, calls);
+    });
+  });
 }

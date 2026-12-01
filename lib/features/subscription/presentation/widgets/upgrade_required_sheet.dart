@@ -80,9 +80,26 @@ class UpgradeRequiredSheet {
     if (!_entitlementPattern.hasMatch(message)) return false;
     // Already routed by code moments ago → just swallow the snackbar.
     if (now.difference(_lastCodeHandledAt) < _dedupeWindow) return true;
-    unawaited(show(message));
+    if (kindForMessage(message) == UpgradeSheetKind.credits) {
+      unawaited(showCredits());
+    } else {
+      unawaited(show(message));
+    }
     return true;
   }
+
+  /// A credits shortage needs the credits sheet, not "upgrade your plan" —
+  /// the user may already be subscribed. Pure for testing.
+  static UpgradeSheetKind kindForMessage(String message) =>
+      _creditsPattern.hasMatch(message)
+      ? UpgradeSheetKind.credits
+      : UpgradeSheetKind.paywall;
+
+  static final RegExp _creditsPattern = RegExp(
+    r'credits? (left|remaining|required)|insufficient.*credit|'
+    r'spotlight credit|not enough.*credit',
+    caseSensitive: false,
+  );
 
   static Future<void> show(String message) =>
       _present(_UpgradeSheetBody(message: message));
