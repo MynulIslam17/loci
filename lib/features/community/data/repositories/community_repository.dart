@@ -230,8 +230,16 @@ class CommunityRepository {
       },
     );
     if (!res.isSuccess) {
+      final code = res.body?['code'];
+      // Plan rejections are answered by the paywall sheet; its standard
+      // message keeps the follow-up snackbar from showing as well.
+      final bool planRejection =
+          code == 'SUBSCRIPTION_REQUIRED' ||
+          code == 'INSUFFICIENT_SPOTLIGHT_CREDITS';
       throw Exception(
-        res.body?['message'] ?? res.errorMessage ?? 'Failed to add member',
+        (planRejection ? res.errorMessage : res.body?['message']) ??
+            res.errorMessage ??
+            'Failed to add member',
       );
     }
     return res.body ?? {};

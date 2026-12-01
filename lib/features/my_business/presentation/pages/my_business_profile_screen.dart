@@ -13,7 +13,9 @@ import 'package:loci/features/my_business/presentation/widgets/edit_description_
 import 'package:loci/features/my_business/presentation/widgets/my_business_profile_body.dart';
 import 'package:loci/features/my_business/presentation/widgets/my_business_profile_shimmer.dart';
 import 'package:loci/features/my_business/presentation/widgets/profile_bottom_sheet.dart';
+import 'package:loci/features/subscription/data/models/my_subscription_model.dart';
 import 'package:loci/features/subscription/domain/services/subscription_service.dart';
+import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
 import 'package:loci/shared/widgets/app_image_picker.dart';
@@ -58,6 +60,27 @@ class _MyBusinessProfileState extends State<MyBusinessProfile> {
     reviewController.fetchReviews(businessId);
     profileController.fetchMyAds(businessId: businessId);
     _loadSpotlightCredits();
+    _followPlanStatus();
+  }
+
+  /// The plan status refreshes after a purchase, a credits rejection, app
+  /// resume and plan expiry — keep the balance shown here in step with it.
+  Worker? _planWorker;
+
+  void _followPlanStatus() {
+    if (!Get.isRegistered<SubscriptionStatusController>()) return;
+    final SubscriptionStatusController status =
+        Get.find<SubscriptionStatusController>();
+    _planWorker = ever<MySubscriptionModel?>(status.subscription, (sub) {
+      if (!mounted || !status.hasLoaded.value) return;
+      if (status.businessId == businessId) {
+        // Same record this screen would fetch — no request needed.
+        _creditsRemaining.value =
+            sub?.credits?.remaining ?? sub?.heroSpotlightCredits;
+      } else {
+        _loadSpotlightCredits();
+      }
+    });
   }
 
   Future<void> _loadSpotlightCredits() async {
@@ -73,6 +96,7 @@ class _MyBusinessProfileState extends State<MyBusinessProfile> {
 
   @override
   void dispose() {
+    _planWorker?.dispose();
     Get.delete<MyBusinessReviewController>();
     super.dispose();
   }

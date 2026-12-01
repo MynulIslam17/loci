@@ -7,10 +7,12 @@ import 'package:loci/features/my_business/data/models/submit_ad_request_model.da
 import 'package:loci/features/my_business/data/repositories/my_business_repository.dart';
 import 'package:loci/features/my_business/domain/services/my_business_service.dart';
 import 'package:loci/features/my_business/presentation/controllers/create_ad_controller.dart';
+import 'package:loci/features/subscription/data/models/plan_rejection.dart';
 
 class HeaderNetwork extends NetworkCaller {
-  HeaderNetwork() : super(onUnAuthorize: () {}, accessToken: () => '');
+  HeaderNetwork({this.reply}) : super(onUnAuthorize: () {}, accessToken: () => '');
   final List<Map<String, String>?> headers = <Map<String, String>?>[];
+  final NetworkResponse? reply;
 
   @override
   Future<NetworkResponse> multipartRequest({
@@ -24,6 +26,7 @@ class HeaderNetwork extends NetworkCaller {
     bool isRetry = false,
   }) async {
     this.headers.add(headers);
+    if (reply != null) return reply!;
     return NetworkResponse(
       isSuccess: true,
       statusCode: 201,
@@ -33,6 +36,7 @@ class HeaderNetwork extends NetworkCaller {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   SubmitAdRequestModel request({String title = 'Grand opening'}) =>
       SubmitAdRequestModel(
         title: title,
@@ -60,5 +64,63 @@ void main() {
     await service.submitAd(request(), idempotencyKey: 'key-1');
     expect(network.headers.single, <String, String>{'Idempotency-Key': 'key-1'});
     expect(request().toFields()['businessId'], 'biz-1');
+  });
+
+  group('plan rejections', () {
+    NetworkResponse rejected(String code, String message) => NetworkResponse(
+      isSuccess: false,
+      statusCode: 403,
+      body: <String, dynamic>{'success': false, 'code': code, 'message': 'raw'},
+      errorMessage: message,
+    );
+
+    for (final String code in <String>[
+      'SUBSCRIPTION_REQUIRED',
+      'INSUFFICIENT_SPOTLIGHT_CREDITS',
+    ]) {
+      test('$code → PlanRejectionException with the app message', () async {
+        final MyBusinessService service = MyBusinessService(
+          MyBusinessRepository(
+            HeaderNetwork(reply: rejected(code, 'Insufficient Spotlight credits.')),
+          ),
+        );
+        await expectLater(
+          service.submitAd(request(), idempotencyKey: 'k'),
+          throwsA(
+            isA<PlanRejectionException>()
+                .having((e) => e.code, 'code', code)
+                .having((e) => e.toString(), 'text', 'Insufficient Spotlight credits.'),
+          ),
+        );
+      });
+    }
+
+    test('other failures stay ordinary exceptions', () async {
+      final MyBusinessService service = MyBusinessService(
+        MyBusinessRepository(
+          HeaderNetwork(
+            reply: NetworkResponse(
+              isSuccess: false,
+              statusCode: 400,
+              body: <String, dynamic>{'message': 'Bad date'},
+              errorMessage: 'Bad date',
+            ),
+          ),
+        ),
+      );
+      await expectLater(
+        service.submitAd(request(), idempotencyKey: 'k'),
+        throwsA(isNot(isA<PlanRejectionException>())),
+      );
+    });
+  });
+
+  test('a failed validation never re-shows the previous server error', () async {
+    final CreateAdController c = CreateAdController(
+      MyBusinessService(MyBusinessRepository(HeaderNetwork())),
+    );
+    c.errorMessage.value = 'Insufficient Spotlight credits.';
+    expect(await c.submit(), isFalse); // no form → validation fails
+    expect(c.errorMessage.value, isNull);
   });
 }

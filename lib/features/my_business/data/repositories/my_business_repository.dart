@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:loci/core/constants/app_url.dart';
 import 'package:loci/core/network/network_caller.dart';
+import 'package:loci/features/subscription/data/models/plan_rejection.dart';
 import 'package:loci/features/my_business/data/models/business_claim_request_model.dart';
 import 'package:loci/features/my_business/data/models/create_business_request_model.dart';
 
@@ -170,11 +171,15 @@ class MyBusinessRepository {
           : {'Idempotency-Key': idempotencyKey},
     );
     if (!res.isSuccess || res.body == null) {
+      final code = res.body?['code'];
+      if (PlanRejectionException.isPlanCode(code)) {
+        throw PlanRejectionException(
+          code as String,
+          res.errorMessage ?? 'Failed to submit ad',
+        );
+      }
       throw Exception(
-        (res.body?['code'] == 'SUBSCRIPTION_REQUIRED' ||
-                res.body?['code'] == 'INSUFFICIENT_SPOTLIGHT_CREDITS'
-            ? res.errorMessage
-            : _parseErrorMessage(res.body)) ??
+        _parseErrorMessage(res.body) ??
             res.errorMessage ??
             'Failed to submit ad',
       );

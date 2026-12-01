@@ -252,6 +252,9 @@ class CreateActivityController extends GetxController {
   }
 
   Future<bool> publish(BuildContext context) async {
+    // Never re-show the previous attempt's error (e.g. "An active
+    // subscription is required…", which would reopen the paywall).
+    message.value = '';
     final validationError = ActivityValidator.validateAll(
       formKey: formKey,
       bannerPath: bannerImage.value?.path,
