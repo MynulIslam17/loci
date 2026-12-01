@@ -76,4 +76,25 @@ void main() {
     await tester.pump();
     expect(controller.selectedTravelMode.value, 'twoWheeler');
   });
+
+  testWidgets('offline: notice replaces the error and Walk / Ride pauses', (
+    tester,
+  ) async {
+    controller.isOffline.value = true;
+    await pumpSheet(tester, size: const Size(390, 844));
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining("You're offline"), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+
+    await tester.tap(find.text('Ride'), warnIfMissed: false);
+    await tester.pump();
+    expect(controller.selectedTravelMode.value, 'walking');
+
+    await controller.changeTravelMode('twoWheeler');
+    expect(controller.selectedTravelMode.value, 'walking');
+
+    controller.isOffline.value = false;
+    await tester.pump();
+    expect(find.textContaining("You're offline"), findsNothing);
+  });
 }
