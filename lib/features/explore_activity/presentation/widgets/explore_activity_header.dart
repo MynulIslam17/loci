@@ -87,14 +87,25 @@ class StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    return ColoredBox(color: color, child: tabBar);
+    // Fill the whole extent so the header never paints less than it reports.
+    return ColoredBox(
+      color: color,
+      child: Padding(
+        padding: const EdgeInsets.only(top: _topGap, bottom: _bottomGap),
+        child: Center(child: tabBar),
+      ),
+    );
   }
 
-  @override
-  double get maxExtent => tabBar.preferredSize.height;
+  /// Breathing room between the app bar and the pinned tabs.
+  static const double _topGap = 10;
+  static const double _bottomGap = 4;
 
   @override
-  double get minExtent => tabBar.preferredSize.height;
+  double get maxExtent => tabBar.preferredSize.height + _topGap + _bottomGap;
+
+  @override
+  double get minExtent => maxExtent;
 
   @override
   bool shouldRebuild(covariant StickyTabBarDelegate oldDelegate) => false;
