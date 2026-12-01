@@ -76,6 +76,7 @@ class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
                   controller.isLoading.value || controller.isRouteLoading.value;
               final String? error =
                   controller.locationError.value ?? controller.routeError.value;
+              final bool offline = controller.isOffline.value;
               if (duration != '--' && duration.trim().isNotEmpty) {
                 _lastDuration = duration;
                 _lastDistance = distance;
@@ -109,15 +110,28 @@ class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
                               mode: mode,
                               loading: loading,
                               hasError: error != null,
+                              waitingForNetwork: offline,
                               trailing: navigating
                                   ? null
                                   : _ModeToggle(
                                       mode: mode,
+                                      // Changing mode needs a new route.
+                                      enabled: !offline,
                                       onChanged: controller.changeTravelMode,
                                     ),
                             ),
                           ),
-                          if (error != null) ...[
+                          if (offline) ...[
+                            const SizedBox(height: 12),
+                            _InfoBanner(
+                              icon: Icons.wifi_off_rounded,
+                              message: controller.hasRoute
+                                  ? "You're offline. Keep following the route; "
+                                        'it updates when you reconnect.'
+                                  : "You're offline. The route will load when "
+                                        'you reconnect.',
+                            ),
+                          ] else if (error != null) ...[
                             const SizedBox(height: 12),
                             _ErrorBanner(message: error),
                           ],
@@ -200,10 +214,13 @@ class _Summary extends StatelessWidget {
     required this.mode,
     required this.loading,
     required this.hasError,
+    this.waitingForNetwork = false,
     this.previousDuration,
     this.previousDistance,
     this.trailing,
   });
+
+  final bool waitingForNetwork;
 
   final String duration;
   final String distance;
@@ -228,6 +245,8 @@ class _Summary extends StatelessWidget {
         ? previousDuration!
         : loading
         ? 'Finding route…'
+        : waitingForNetwork
+        ? 'Waiting for connection'
         : hasError
         ? 'No route yet'
         : '--';
@@ -294,10 +313,15 @@ class _Summary extends StatelessWidget {
 /// Segmented Walk / Ride switch with a single thumb that slides between
 /// the options (nothing fades, so it never flashes).
 class _ModeToggle extends StatelessWidget {
-  const _ModeToggle({required this.mode, required this.onChanged});
+  const _ModeToggle({
+    required this.mode,
+    required this.onChanged,
+    this.enabled = true,
+  });
 
   final String mode;
   final ValueChanged<String> onChanged;
+  final bool enabled;
 
   static const double _segmentWidth = 80;
   static const double _height = 36;
@@ -307,62 +331,71 @@ class _ModeToggle extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final bool walking = mode == 'walking';
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: SizedBox(
-        width: _segmentWidth * 2,
-        height: _height,
-        child: Stack(
-          children: [
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: walking ? Alignment.centerLeft : Alignment.centerRight,
-              child: Container(
-                width: _segmentWidth,
-                height: _height,
-                decoration: BoxDecoration(
-                  // Light: a raised white thumb. Dark: the surface is the
-                  // darkest tone, so tint the thumb with the brand colour.
-                  color: isDark
-                      ? colors.primary.withValues(alpha: 0.22)
-                      : colors.surface,
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: isDark
-                      ? null
-                      : const [
-                          BoxShadow(
-                            color: Color(0x1F000000),
-                            blurRadius: 6,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
-                ),
-              ),
-            ),
-            Row(
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: AnimatedOpacity(
+        opacity: enabled ? 1 : 0.45,
+        duration: const Duration(milliseconds: 180),
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: SizedBox(
+            width: _segmentWidth * 2,
+            height: _height,
+            child: Stack(
               children: [
-                _ModeSegment(
-                  icon: Icons.directions_walk_rounded,
-                  label: 'Walk',
-                  selected: walking,
-                  width: _segmentWidth,
-                  onTap: () => onChanged('walking'),
+                AnimatedAlign(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: walking
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  child: Container(
+                    width: _segmentWidth,
+                    height: _height,
+                    decoration: BoxDecoration(
+                      // Light: a raised white thumb. Dark: the surface is the
+                      // darkest tone, so tint the thumb with the brand colour.
+                      color: isDark
+                          ? colors.primary.withValues(alpha: 0.22)
+                          : colors.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: isDark
+                          ? null
+                          : const [
+                              BoxShadow(
+                                color: Color(0x1F000000),
+                                blurRadius: 6,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                    ),
+                  ),
                 ),
-                _ModeSegment(
-                  icon: Icons.two_wheeler_rounded,
-                  label: 'Ride',
-                  selected: !walking,
-                  width: _segmentWidth,
-                  onTap: () => onChanged('twoWheeler'),
+                Row(
+                  children: [
+                    _ModeSegment(
+                      icon: Icons.directions_walk_rounded,
+                      label: 'Walk',
+                      selected: walking,
+                      width: _segmentWidth,
+                      onTap: () => onChanged('walking'),
+                    ),
+                    _ModeSegment(
+                      icon: Icons.two_wheeler_rounded,
+                      label: 'Ride',
+                      selected: !walking,
+                      width: _segmentWidth,
+                      onTap: () => onChanged('twoWheeler'),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -424,6 +457,42 @@ class _ModeSegment extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Neutral notice (e.g. offline) — not an error the user must act on.
+class _InfoBanner extends StatelessWidget {
+  const _InfoBanner({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: colors.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.3,
+                color: colors.onSurface,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:loci/core/config/app_secrets.dart';
+import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/features/location/data/services/location_service.dart';
 import 'package:loci/features/location/data/services/navigation_directions_service.dart';
 import 'package:loci/features/location/presentation/widgets/navigation_map_markers.dart';
@@ -26,6 +27,10 @@ class LiveNavigationController extends GetxController {
   final estimatedDuration = '--'.obs;
   final currentInstruction = 'Follow the route'.obs;
   final distanceToNextTurn = ''.obs;
+
+  /// Mirrors the app's connectivity. While offline the last route stays on
+  /// screen, no route requests are sent, and loading resumes on reconnect.
+  final isOffline = false.obs;
   final markers = <Marker>{}.obs;
   final polylines = <Polyline>{}.obs;
 
@@ -47,6 +52,8 @@ class LiveNavigationController extends GetxController {
   DateTime? _lastReroute;
   bool _closed = false;
   bool _arrived = false;
+  Worker? _offlineWorker;
+  StreamSubscription<void>? _reconnectSubscription;
 
   bool get isMapConfigured => AppSecrets.hasGoogleMapsApiKey;
   bool get canStart =>
@@ -77,7 +84,39 @@ class LiveNavigationController extends GetxController {
     }
     if (_validDestination) _updateDestinationMarker();
     _loadMarkerIcons();
+    _watchConnectivity();
     initialize();
+  }
+
+  bool get hasRoute => _routePoints.length >= 2;
+
+  void _watchConnectivity() {
+    if (!Get.isRegistered<ConnectivityService>()) return;
+    final connectivity = Get.find<ConnectivityService>();
+    isOffline.value = connectivity.isOffline.value;
+    _offlineWorker = ever<bool>(connectivity.isOffline, (offline) {
+      isOffline.value = offline;
+    });
+    _reconnectSubscription = connectivity.onReconnect.listen(
+      (_) => _onReconnect(),
+    );
+  }
+
+  /// Back online: load what failed or was skipped while offline.
+  void _onReconnect() {
+    if (_closed || isLoading.value || isRouteLoading.value) return;
+    final position = currentPosition.value;
+    if (position == null) {
+      if (locationError.value == null) initialize();
+      return;
+    }
+    if (!hasRoute || routeError.value != null) {
+      _loadRoute(
+        position,
+        replace: !isNavigating.value,
+        reroute: isNavigating.value,
+      );
+    }
   }
 
   Future<void> _loadMarkerIcons() async {
@@ -224,6 +263,8 @@ class LiveNavigationController extends GetxController {
   Future<void> changeTravelMode(String mode) async {
     if (mode != 'walking' && mode != 'twoWheeler') return;
     if (mode == selectedTravelMode.value || isNavigating.value) return;
+    // A new mode needs a new route; offline it would only clear the current one.
+    if (isOffline.value) return;
     selectedTravelMode.value = mode;
     _startTracking();
     final position = currentPosition.value;
@@ -243,6 +284,12 @@ class LiveNavigationController extends GetxController {
     bool replace = false,
     bool reroute = false,
   }) async {
+    if (isOffline.value) {
+      // Keep whatever route is shown; _onReconnect loads it when back online.
+      routeError.value = null;
+      isRerouting.value = false;
+      return;
+    }
     final request = ++_requestId;
     isRouteLoading.value = true;
     routeError.value = null;
@@ -262,6 +309,8 @@ class LiveNavigationController extends GetxController {
       );
       if (_closed || request != _requestId) return;
       _routePoints = route.polylinePoints;
+      // New geometry: drop the old drawing so _updateProgress redraws it.
+      polylines.clear();
       _steps = route.steps;
       _routeDistance = route.distanceInMeters;
       _routeDurationSeconds = route.durationSeconds ?? 0;
@@ -311,13 +360,25 @@ class LiveNavigationController extends GetxController {
         ),
       );
     }
-    if (match.distanceMeters > math.max(35, position.accuracy * 1.5)) return;
-    final remaining = <LatLng>[
-      match.point,
-      ..._routePoints.skip(match.segmentIndex + 1),
-    ];
+    final onRoute =
+        match.distanceMeters <= math.max(35, position.accuracy * 1.5);
+    // Off the route (GPS noise, or starting inside a building or park away
+    // from the road): keep what is drawn. If nothing is drawn yet, draw the
+    // whole route so it never stays blank.
+    if (!onRoute && polylines.isNotEmpty) return;
+    final remaining = onRoute
+        ? <LatLng>[match.point, ..._routePoints.skip(match.segmentIndex + 1)]
+        : _routePoints;
     if (remaining.length < 2) return;
+    final userPoint = LatLng(position.latitude, position.longitude);
+    final destination = LatLng(destLat, destLng);
     polylines.assignAll({
+      // Dotted links so the line visibly runs from the user to the pin:
+      // the road route starts and ends at the nearest road points.
+      if (_metersBetween(userPoint, match.point) > 8)
+        _connector('to_route', userPoint, match.point),
+      if (_metersBetween(_routePoints.last, destination) > 8)
+        _connector('to_destination', _routePoints.last, destination),
       Polyline(
         polylineId: const PolylineId('route_border'),
         points: remaining,
@@ -354,6 +415,23 @@ class LiveNavigationController extends GetxController {
     _updateInstruction(match);
   }
 
+  static double _metersBetween(LatLng a, LatLng b) =>
+      Geolocator.distanceBetween(
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
+
+  static Polyline _connector(String id, LatLng from, LatLng to) => Polyline(
+    polylineId: PolylineId(id),
+    points: [from, to],
+    color: const Color(0xFF2776ED),
+    width: 4,
+    patterns: [PatternItem.dot, PatternItem.gap(8)],
+    zIndex: 0,
+  );
+
   void _updateInstruction(RouteMatch match) {
     for (var index = 1; index < _steps.length; index++) {
       final turn = closestPointOnRoute(
@@ -377,6 +455,7 @@ class LiveNavigationController extends GetxController {
   void _checkOffRoute(Position position, RouteMatch match) {
     if (!isNavigating.value ||
         isRouteLoading.value ||
+        isOffline.value ||
         position.accuracy > 50 ||
         _arrived) {
       return;
@@ -471,16 +550,15 @@ class LiveNavigationController extends GetxController {
   void fitRoute() {
     if (_map == null) return;
     if (isNavigating.value) isFollowing.value = false;
-    final points = _routePoints.isNotEmpty
-        ? _routePoints
-        : <LatLng>[
-            if (currentPosition.value != null)
-              LatLng(
-                currentPosition.value!.latitude,
-                currentPosition.value!.longitude,
-              ),
-            if (_validDestination) LatLng(destLat, destLng),
-          ];
+    final points = <LatLng>[
+      ..._routePoints,
+      if (currentPosition.value != null)
+        LatLng(
+          currentPosition.value!.latitude,
+          currentPosition.value!.longitude,
+        ),
+      if (_validDestination) LatLng(destLat, destLng),
+    ];
     if (points.isEmpty) return;
     if (points.length == 1) {
       _map?.animateCamera(CameraUpdate.newLatLngZoom(points.first, 15));
@@ -510,6 +588,8 @@ class LiveNavigationController extends GetxController {
     _closed = true;
     _requestId++;
     _positionSubscription?.cancel();
+    _offlineWorker?.dispose();
+    _reconnectSubscription?.cancel();
     _map?.dispose();
     super.onClose();
   }

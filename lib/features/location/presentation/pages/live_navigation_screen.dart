@@ -17,6 +17,7 @@ class LiveNavigationScreen extends StatefulWidget {
 
 class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
   late final LiveNavigationController _controller;
+
   /// Measured height of the bottom panel; the map keeps the route clear of it.
   double _sheetHeight = 0;
   Timer? _fitAfterResize;
@@ -223,6 +224,24 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
                       ),
                     );
                   }),
+                  // Off route: recalculate without blocking the map or the
+                  // Stop button.
+                  Obx(
+                    () => AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: controller.isRerouting.value
+                          ? Padding(
+                              key: const ValueKey('rerouting'),
+                              padding: const EdgeInsets.only(top: 10),
+                              child: _StatusPill(
+                                color: colors.primary,
+                                foreground: colors.onPrimary,
+                                label: 'Off route · Rerouting…',
+                              ),
+                            )
+                          : const SizedBox.shrink(key: ValueKey('on-route')),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -248,39 +267,6 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
               onHeightChanged: _onSheetHeight,
             ),
           ),
-
-          Obx(
-            () => controller.isRerouting.value
-                ? Stack(
-                    children: [
-                      const ModalBarrier(
-                        color: Color(0x66000000),
-                        dismissible: false,
-                      ),
-                      Center(
-                        child: AlertDialog(
-                          title: const Text('You are off route'),
-                          content: const Row(
-                            children: [
-                              SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 16),
-                              Expanded(
-                                child: Text('Recalculating the best route...'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : const SizedBox.shrink(),
-          ),
         ],
       ),
     );
@@ -294,6 +280,56 @@ BoxDecoration _cardDecoration(ColorScheme colors) => BoxDecoration(
     BoxShadow(color: Color(0x22000000), blurRadius: 14, offset: Offset(0, 4)),
   ],
 );
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.color,
+    required this.foreground,
+    required this.label,
+  });
+
+  final Color color;
+  final Color foreground;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 10,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              color: foreground,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 class _MapButton extends StatelessWidget {
   const _MapButton({
