@@ -463,6 +463,11 @@ class LiveNavigationController extends GetxController {
     _map?.animateCamera(CameraUpdate.zoomOut());
   }
 
+  /// Edge padding used when fitting the route. The screen lowers it when
+  /// the sheet leaves only a small strip of map: padding larger than the
+  /// visible area makes the fit fail and the map falls back to world zoom.
+  double fitPadding = 72;
+
   void fitRoute() {
     if (_map == null) return;
     if (isNavigating.value) isFollowing.value = false;
@@ -495,7 +500,7 @@ class LiveNavigationController extends GetxController {
           southwest: LatLng(minLat, minLng),
           northeast: LatLng(maxLat, maxLng),
         ),
-        72,
+        fitPadding,
       ),
     );
   }
