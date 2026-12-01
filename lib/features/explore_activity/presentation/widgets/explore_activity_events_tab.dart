@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/utils/time_parser.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/business_event_list_controller.dart';
 import 'package:loci/features/explore_activity/presentation/utils/explore_activity_search_focus.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/event_edit_card.dart';
@@ -98,7 +99,7 @@ class _ExploreActivityEventsTabState extends State<ExploreActivityEventsTab>
           imageUrl: event.coverImage,
           title: event.title,
           description: event.description,
-          dateTime: event.date,
+          dateTime: formatEventDateTime(event.date),
           location: event.location,
           attendance: '${event.goingCount} going / ${event.maxAttendees} max',
           organizerName: event.organizerName,
