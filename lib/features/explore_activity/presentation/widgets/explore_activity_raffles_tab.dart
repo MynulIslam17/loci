@@ -140,10 +140,10 @@ class _ExploreActivityRafflesTabState extends State<ExploreActivityRafflesTab>
     );
   }
 
-  String _dateRange(RaffleModel model) {
-    final startDate = DateTime.parse(model.startDate).toLocal();
-    final endDate = DateTime.parse(model.endDate).toLocal();
-    return '${DateParserHelper.shortDate(startDate)} - '
-        '${DateParserHelper.shortDate(endDate)}';
-  }
+  String _dateRange(RaffleModel model) =>
+      DateParserHelper.localShortDateRange(
+        model.startDate,
+        model.endDate,
+        fallback: 'Dates not set',
+      );
 }

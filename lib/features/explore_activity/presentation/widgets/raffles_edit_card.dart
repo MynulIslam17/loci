@@ -38,7 +38,8 @@ class RaffleEditCard extends StatelessWidget {
       meta: [
         ExploreActivityCompactMeta(
           icon: Icons.calendar_today_outlined,
-          label: 'Ends $dateRange',
+          // The raffle's entry period, e.g. "1 Dec - 3 Dec".
+          label: dateRange,
         ),
       ],
       organizerLine: organizerName.isNotEmpty ? 'by $organizerName' : null,

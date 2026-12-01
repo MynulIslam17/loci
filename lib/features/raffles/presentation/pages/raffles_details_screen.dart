@@ -221,9 +221,11 @@ class _RaffleDetailsContent extends StatelessWidget {
     final isAllCompleted = totalTasks > 0 && completedTasks == totalTasks;
     final progressValue = totalTasks == 0 ? 0.0 : completedTasks / totalTasks;
 
-    final dateRange =
-        '${DateParserHelper.shortDate(DateTime.parse(raffle.startDate))} - '
-        '${DateParserHelper.shortDate(DateTime.parse(raffle.endDate))}';
+    final dateRange = DateParserHelper.localShortDateRange(
+      raffle.startDate,
+      raffle.endDate,
+      fallback: 'Dates not set',
+    );
 
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
