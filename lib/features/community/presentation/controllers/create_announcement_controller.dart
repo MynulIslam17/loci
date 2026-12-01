@@ -36,12 +36,10 @@ class CreateAnnouncementController extends GetxController {
     AnnouncementType.activity,
   ];
 
-  SearchActivityController get _activitySearch => Get.find<SearchActivityController>();
+  SearchActivityController get _activitySearch =>
+      Get.find<SearchActivityController>();
 
-  void bind({
-    required String communityId,
-    bool postAsBusiness = false,
-  }) {
+  void bind({required String communityId, bool postAsBusiness = false}) {
     _communityId = communityId;
     _postAsBusiness = postAsBusiness;
     resetForm();
@@ -71,8 +69,16 @@ class CreateAnnouncementController extends GetxController {
 
   void onActivityQueryChanged(String query) {
     selectedActivity.value = null;
-    showActivitySuggestions.value = query.trim().isNotEmpty;
+    showActivitySuggestions.value = true;
     _activitySearch.onSearchChanged(query);
+  }
+
+  /// Tapping the picker lists this community's activities of the chosen
+  /// type straight away, before anything is typed.
+  void openActivitySuggestions() {
+    if (selectedActivity.value != null) return;
+    showActivitySuggestions.value = true;
+    _activitySearch.loadInitial();
   }
 
   void selectActivity(ActivityModel activity) {

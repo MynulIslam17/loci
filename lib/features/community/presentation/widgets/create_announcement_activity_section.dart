@@ -122,8 +122,7 @@ class _ActivitySearchField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Obx(() {
-          final typeName =
-              controller.activityRefType.value.name.toLowerCase();
+          final typeName = controller.activityRefType.value.name.toLowerCase();
           return CustomTextField(
             controller: searchController,
             title: 'Select $typeName',
@@ -139,6 +138,7 @@ class _ActivitySearchField extends StatelessWidget {
               controller.onActivityQueryChanged('');
             },
             onChanged: controller.onActivityQueryChanged,
+            onTap: controller.openActivitySuggestions,
             prefixIcon: Icon(Icons.search, color: colors.onSurfaceVariant),
           );
         }),
@@ -228,10 +228,7 @@ class _TypeChip extends StatelessWidget {
 }
 
 class _SelectedActivityCard extends StatelessWidget {
-  const _SelectedActivityCard({
-    required this.activity,
-    required this.onClear,
-  });
+  const _SelectedActivityCard({required this.activity, required this.onClear});
 
   final ActivityModel activity;
   final VoidCallback onClear;
@@ -263,11 +260,7 @@ class _SelectedActivityCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.check_circle,
-                      size: 15,
-                      color: colors.primary,
-                    ),
+                    Icon(Icons.check_circle, size: 15, color: colors.primary),
                     const SizedBox(width: 4),
                     Text(
                       'Selected',
@@ -294,9 +287,7 @@ class _SelectedActivityCard extends StatelessWidget {
                     activity.subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.textXs(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: AppTextStyle.textXs(color: colors.onSurfaceVariant),
                   ),
                 ],
               ],
@@ -345,54 +336,61 @@ class _ActivitySuggestions extends StatelessWidget {
                   ),
                 ),
               )
+            : searchCtrl.activities.isEmpty &&
+                  searchCtrl.errorMessage.value != null
+            ? _LoadError(
+                message: searchCtrl.errorMessage.value!,
+                onRetry: () => searchCtrl.search(searchCtrl.searchQuery),
+              )
             : searchCtrl.activities.isEmpty
-                ? _EmptyResults(colors: colors)
-                : Column(
-                    children: [
-                      NotificationListener<ScrollNotification>(
-                        onNotification: (n) {
-                          if (n is ScrollEndNotification &&
-                              n.metrics.extentAfter < 60) {
-                            searchCtrl.fetchMore();
-                          }
-                          return false;
-                        },
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 280),
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            padding: EdgeInsets.zero,
-                            physics: const ClampingScrollPhysics(),
-                            itemCount: searchCtrl.activities.length,
-                            separatorBuilder: (_, _) => Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: colors.outline.withValues(alpha: 0.5),
-                            ),
-                            itemBuilder: (context, index) {
-                              final activity = searchCtrl.activities[index];
-                              return _ActivityResultTile(
-                                activity: activity,
-                                onTap: () => onSelected(activity),
-                              );
-                            },
-                          ),
+            ? _EmptyResults(
+                colors: colors,
+                isSearching: searchCtrl.searchQuery.isNotEmpty,
+                typeName: searchCtrl.currentType.value.name,
+              )
+            : Column(
+                children: [
+                  NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n is ScrollEndNotification &&
+                          n.metrics.extentAfter < 60) {
+                        searchCtrl.fetchMore();
+                      }
+                      return false;
+                    },
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 280),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        physics: const ClampingScrollPhysics(),
+                        itemCount: searchCtrl.activities.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: colors.outline.withValues(alpha: 0.5),
                         ),
+                        itemBuilder: (context, index) {
+                          final activity = searchCtrl.activities[index];
+                          return _ActivityResultTile(
+                            activity: activity,
+                            onTap: () => onSelected(activity),
+                          );
+                        },
                       ),
-                      if (searchCtrl.isPaginationLoading.value)
-                        const PaginationLoader(size: 18, padding: 10),
-                    ],
+                    ),
                   ),
+                  if (searchCtrl.isPaginationLoading.value)
+                    const PaginationLoader(size: 18, padding: 10),
+                ],
+              ),
       );
     });
   }
 }
 
 class _ActivityResultTile extends StatelessWidget {
-  const _ActivityResultTile({
-    required this.activity,
-    required this.onTap,
-  });
+  const _ActivityResultTile({required this.activity, required this.onTap});
 
   final ActivityModel activity;
   final VoidCallback onTap;
@@ -443,11 +441,7 @@ class _ActivityResultTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Icon(
-              Icons.add_circle_outline,
-              size: 20,
-              color: colors.primary,
-            ),
+            Icon(Icons.add_circle_outline, size: 20, color: colors.primary),
           ],
         ),
       ),
@@ -455,10 +449,50 @@ class _ActivityResultTile extends StatelessWidget {
   }
 }
 
+class _LoadError extends StatelessWidget {
+  const _LoadError({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, color: colors.error, size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.textSm(color: colors.onSurface),
+            ),
+          ),
+          TextButton(
+            onPressed: onRetry,
+            style: TextButton.styleFrom(minimumSize: const Size(64, 44)),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EmptyResults extends StatelessWidget {
-  const _EmptyResults({required this.colors});
+  const _EmptyResults({
+    required this.colors,
+    this.isSearching = true,
+    this.typeName = 'activity',
+  });
 
   final ColorScheme colors;
+  final bool isSearching;
+  final String typeName;
 
   @override
   Widget build(BuildContext context) {
@@ -466,14 +500,12 @@ class _EmptyResults extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
       child: Column(
         children: [
-          Icon(
-            Icons.search_off,
-            size: 28,
-            color: colors.onSurfaceVariant,
-          ),
+          Icon(Icons.search_off, size: 28, color: colors.onSurfaceVariant),
           const SizedBox(height: 8),
           Text(
-            'No activities found',
+            isSearching
+                ? 'No activities found'
+                : 'No ${typeName}s to share yet',
             style: AppTextStyle.textSm(
               color: colors.onSurface,
               weight: FontWeight.w600,
@@ -481,7 +513,9 @@ class _EmptyResults extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            'Try a different name or activity type.',
+            isSearching
+                ? 'Try a different name or activity type.'
+                : 'Create one first, or pick another activity type.',
             textAlign: TextAlign.center,
             style: AppTextStyle.textXs(color: colors.onSurfaceVariant),
           ),

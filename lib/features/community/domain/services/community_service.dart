@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:loci/core/enums/acitivty_ref_type.dart';
 import 'package:loci/core/enums/announcement_type.dart';
 import 'package:loci/core/enums/question_type.dart';
 import 'package:loci/features/browse_business/data/models/browse_business_response_model.dart';
+import 'package:loci/features/community/data/models/activity_model.dart';
 import 'package:loci/features/community/data/models/activity_search_response.dart';
 import 'package:loci/features/community/data/models/announcement_model.dart';
 import 'package:loci/features/community/data/models/announcement_response.dart';
@@ -11,6 +13,7 @@ import 'package:loci/features/community/data/models/community_member_response_mo
 import 'package:loci/features/community/data/models/community_response_model.dart';
 import 'package:loci/features/community/data/models/single_community_response.dart';
 import 'package:loci/features/community/data/repositories/community_repository.dart';
+import 'package:loci/shared/models/pagination_model.dart';
 
 /// Domain orchestration for community. Controllers call this — never NetworkCaller.
 class CommunityService {
@@ -107,6 +110,55 @@ class CommunityService {
       qType: qType,
       businessId: businessId,
     );
+  }
+
+  /// Activities this business can share in its community.
+  Future<ActivitySearchResponse> getBusinessActivities({
+    required String businessId,
+    required ActivityRefType type,
+    String? search,
+    required int page,
+    required int limit,
+  }) async {
+    final body = await _repository.getBusinessActivities(
+      businessId: businessId,
+      type: type,
+      search: search,
+      page: page,
+      limit: limit,
+    );
+    final raw = body['data'];
+    final meta = body['meta'];
+    return ActivitySearchResponse(
+      success: body['success'] == true,
+      message: body['message']?.toString() ?? '',
+      data: [
+        if (raw is List)
+          for (final item in raw)
+            if (item is Map<String, dynamic> && _belongsTo(item, businessId))
+              ActivityModel.fromOwnActivity(item, type),
+      ],
+      meta: PaginationMeta.fromJson(
+        meta is Map<String, dynamic> ? meta : const {},
+      ),
+    );
+  }
+
+  /// The server filters by `businessId`; this guard also drops any item that
+  /// names a different owner (`organizerBusiness` on events/routes,
+  /// `sponsor` on raffles). Items without an owner field are kept.
+  static bool _belongsTo(Map<String, dynamic> item, String businessId) {
+    for (final key in const [
+      'organizerBusiness',
+      'sponsor',
+      'business',
+      'businessId',
+    ]) {
+      final owner = item[key];
+      final id = owner is Map ? owner['_id'] ?? owner['id'] : owner;
+      if (id is String && id.isNotEmpty) return id == businessId;
+    }
+    return true;
   }
 
   Future<AnnouncementModel?> addPollOption({

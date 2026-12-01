@@ -41,6 +41,23 @@ class ActivityModel {
     );
   }
 
+  /// An item from the business's own list (`GET /events`, `/routes`,
+  /// `/raffles` with `?businessId=`). Those items carry the display fields at
+  /// the top level and their `_id` is what an activity announcement references.
+  factory ActivityModel.fromOwnActivity(
+    Map<String, dynamic> json,
+    ActivityRefType refType,
+  ) {
+    final title = json['title']?.toString().trim() ?? '';
+    return ActivityModel(
+      id: (json['_id'] ?? json['id'] ?? '').toString(),
+      title: title.isEmpty ? 'Untitled' : title,
+      refType: refType,
+      bannerUrl: json['banner']?.toString() ?? '',
+      subtitle: _buildSubtitle(refType, json),
+    );
+  }
+
   static String _buildSubtitle(
     ActivityRefType type,
     Map<String, dynamic> nested,
