@@ -17,8 +17,9 @@ class LiveNavigationScreen extends StatefulWidget {
 
 class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
   late final LiveNavigationController _controller;
-  double _sheetExtent = 0.40;
-  Timer? _fitAfterDrag;
+  /// Measured height of the bottom panel; the map keeps the route clear of it.
+  double _sheetHeight = 0;
+  Timer? _fitAfterResize;
 
   @override
   void initState() {
@@ -28,29 +29,26 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
 
   @override
   void dispose() {
-    _fitAfterDrag?.cancel();
+    _fitAfterResize?.cancel();
     super.dispose();
   }
 
-  bool _onSheetMoved(DraggableScrollableNotification notice) {
-    if ((notice.extent - _sheetExtent).abs() >= 0.015) {
-      setState(() => _sheetExtent = notice.extent);
-    }
-    _fitAfterDrag?.cancel();
-    _fitAfterDrag = Timer(const Duration(milliseconds: 240), () {
+  void _onSheetHeight(double height) {
+    if (!mounted || (height - _sheetHeight).abs() < 1) return;
+    setState(() => _sheetHeight = height);
+    _fitAfterResize?.cancel();
+    _fitAfterResize = Timer(const Duration(milliseconds: 260), () {
       if (mounted && !_controller.isNavigating.value) {
         _controller.fitRoute();
       }
     });
-    return true;
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
     final colors = context.colorScheme;
-    final mapBottomClearance =
-        MediaQuery.sizeOf(context).height * _sheetExtent + 12;
+    final mapBottomClearance = _sheetHeight + 12;
     // Map strip left between the top bar and the sheet; the route fit
     // must leave room for the route itself inside it.
     final visibleMapHeight =
@@ -123,20 +121,45 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
+                          height: 52,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           decoration: _cardDecoration(colors),
-                          child: Text(
-                            'To ${controller.destinationTitle}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: colors.onSurface,
-                            ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.place_rounded,
+                                size: 20,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Directions to',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.2,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    Text(
+                                      controller.destinationTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        height: 1.25,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -206,58 +229,23 @@ class _LiveNavigationScreenState extends State<LiveNavigationScreen> {
           ),
 
           Positioned(
-            left: 16,
-            bottom: mapBottomClearance,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_sheetExtent < 0.55) ...[
-                  _MapButton(
-                    icon: const Icon(Icons.add),
-                    tooltip: 'Zoom in',
-                    onPressed: controller.zoomIn,
-                  ),
-                  const SizedBox(height: 8),
-                  _MapButton(
-                    icon: const Icon(Icons.remove),
-                    tooltip: 'Zoom out',
-                    onPressed: controller.zoomOut,
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                _MapButton(
-                  icon: const Icon(Icons.my_location),
-                  tooltip: 'Recenter',
-                  onPressed: controller.recenter,
-                ),
-                if (_sheetExtent < 0.55) ...[
-                  const SizedBox(height: 8),
-                  _MapButton(
-                    icon: const Icon(Icons.fit_screen),
-                    tooltip: 'Show route',
-                    onPressed: controller.fitRoute,
-                  ),
-                ],
-              ],
+            right: 16,
+            bottom: mapBottomClearance + 4,
+            child: _MapControls(
+              showZoom: visibleMapHeight > 300,
+              onZoomIn: controller.zoomIn,
+              onZoomOut: controller.zoomOut,
+              onRecenter: controller.recenter,
+              onShowRoute: controller.fitRoute,
+              isFollowing: controller.isFollowing,
             ),
           ),
 
           Align(
             alignment: Alignment.bottomCenter,
-            child: NotificationListener<DraggableScrollableNotification>(
-              onNotification: _onSheetMoved,
-              child: DraggableScrollableSheet(
-                initialChildSize: 0.40,
-                minChildSize: 0.25,
-                maxChildSize: 0.68,
-                snap: true,
-                snapSizes: const [0.25, 0.40, 0.68],
-                expand: false,
-                builder: (context, sheetScrollController) => NavigationRouteSheet(
-                  controller: controller,
-                  scrollController: sheetScrollController,
-                ),
-              ),
+            child: NavigationRouteSheet(
+              controller: controller,
+              onHeightChanged: _onSheetHeight,
             ),
           ),
 
@@ -317,10 +305,160 @@ class _MapButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback onPressed;
   @override
-  Widget build(BuildContext context) => Material(
-    elevation: 3,
-    color: Theme.of(context).colorScheme.surface,
-    shape: const CircleBorder(),
-    child: IconButton(icon: icon, tooltip: tooltip, onPressed: onPressed),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: _cardDecoration(colors),
+      child: IconButton(
+        icon: icon,
+        tooltip: tooltip,
+        color: colors.onSurface,
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// Map controls stacked on the right: zoom as one group (folds away when
+/// the visible map gets small), then recenter and show-route.
+class _MapControls extends StatelessWidget {
+  const _MapControls({
+    required this.showZoom,
+    required this.onZoomIn,
+    required this.onZoomOut,
+    required this.onRecenter,
+    required this.onShowRoute,
+    required this.isFollowing,
+  });
+
+  final bool showZoom;
+  final VoidCallback onZoomIn;
+  final VoidCallback onZoomOut;
+  final VoidCallback onRecenter;
+  final VoidCallback onShowRoute;
+  final RxBool isFollowing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SizeTransition(
+              sizeFactor: animation,
+              alignment: Alignment.bottomCenter,
+              child: child,
+            ),
+          ),
+          child: showZoom
+              ? Padding(
+                  key: const ValueKey('zoom'),
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _ControlGroup(
+                    children: [
+                      _ControlButton(
+                        icon: Icons.add_rounded,
+                        tooltip: 'Zoom in',
+                        onPressed: onZoomIn,
+                      ),
+                      _ControlButton(
+                        icon: Icons.remove_rounded,
+                        tooltip: 'Zoom out',
+                        onPressed: onZoomOut,
+                      ),
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink(key: ValueKey('no-zoom')),
+        ),
+        _ControlGroup(
+          children: [
+            Obx(
+              () => _ControlButton(
+                icon: isFollowing.value
+                    ? Icons.my_location_rounded
+                    : Icons.location_searching_rounded,
+                tooltip: 'Recenter',
+                color: isFollowing.value ? colors.primary : null,
+                onPressed: onRecenter,
+              ),
+            ),
+            _ControlButton(
+              icon: Icons.alt_route_rounded,
+              tooltip: 'Show route',
+              onPressed: onShowRoute,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ControlGroup extends StatelessWidget {
+  const _ControlGroup({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        items.add(
+          Container(width: 28, height: 1, color: colors.outlineVariant),
+        );
+      }
+      items.add(children[i]);
+    }
+    return Container(
+      width: 48,
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22000000),
+            blurRadius: 14,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: items),
+    );
+  }
+}
+
+class _ControlButton extends StatelessWidget {
+  const _ControlButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 48,
+    height: 48,
+    child: IconButton(
+      icon: Icon(icon, size: 22),
+      tooltip: tooltip,
+      color: color ?? Theme.of(context).colorScheme.onSurface,
+      onPressed: onPressed,
+    ),
   );
 }
