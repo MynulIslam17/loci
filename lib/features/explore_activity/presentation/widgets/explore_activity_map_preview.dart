@@ -35,3 +35,18 @@ class ExploreActivityMapPreview extends StatelessWidget {
     );
   }
 }
+
+/// Whether the picked point is still the saved one, so the server's map
+/// preview (drawn from the saved coordinates) matches what the form shows.
+/// Missing picks count as unchanged.
+bool showsSavedSpot(
+  double? pickedLat,
+  double? pickedLng,
+  double savedLat,
+  double savedLng,
+) {
+  if (pickedLat == null || pickedLng == null) return true;
+  const double tolerance = 1e-6;
+  return (pickedLat - savedLat).abs() < tolerance &&
+      (pickedLng - savedLng).abs() < tolerance;
+}

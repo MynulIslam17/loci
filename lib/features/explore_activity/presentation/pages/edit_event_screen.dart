@@ -9,6 +9,7 @@ import 'package:loci/features/explore_activity/presentation/widgets/explore_acti
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_edit_save_section.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_form_scroll.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_location_section.dart';
+import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_map_preview.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_section.dart';
 import 'package:loci/gen/assets.gen.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
@@ -85,7 +86,16 @@ class EditEventScreen extends StatelessWidget {
                     sectionSubtitle: 'Where participants will meet',
                     locationHint: 'e.g. 456 New St, Austin TX',
                     highlightTitle: true,
-                    mapImage: details.mapImage,
+                    // The server's map shows the saved spot; once a new place
+                    // is picked, show that place's card until it is saved.
+                    mapImage: showsSavedSpot(
+                      controller.pickedLat.value,
+                      controller.pickedLng.value,
+                      details.lat,
+                      details.lng,
+                    )
+                        ? details.mapImage
+                        : null,
                     latitude: controller.pickedLat.value,
                     longitude: controller.pickedLng.value,
                   ),
