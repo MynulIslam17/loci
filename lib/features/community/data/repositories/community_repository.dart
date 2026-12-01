@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:loci/core/constants/app_url.dart';
+import 'package:loci/core/enums/acitivty_ref_type.dart';
 import 'package:loci/core/network/network_caller.dart';
 
 /// Community data layer: remote HTTP via [NetworkCaller].
@@ -141,6 +142,38 @@ class CommunityRepository {
         if (search != null && search.isNotEmpty) 'search': search,
         'page': page,
         'limit': limit,
+      },
+    );
+    if (!res.isSuccess || res.body == null) {
+      throw Exception(
+        res.body?['message'] ?? res.errorMessage ?? 'Failed to load activities',
+      );
+    }
+    return res.body!;
+  }
+
+  /// The business's own events / routes / raffles — the same list endpoints
+  /// Explore Activities uses (`GET /events|/routes|/raffles?businessId=`).
+  Future<Map<String, dynamic>> getBusinessActivities({
+    required String businessId,
+    required ActivityRefType type,
+    String? search,
+    required int page,
+    required int limit,
+  }) async {
+    final url = switch (type) {
+      ActivityRefType.event => AppUrl.eventList,
+      ActivityRefType.route => AppUrl.routeList,
+      ActivityRefType.raffle => AppUrl.raffles,
+      ActivityRefType.unknown => throw Exception('Unknown activity type'),
+    };
+    final res = await _network.getRequest(
+      url: url,
+      queryParams: {
+        'page': page,
+        'limit': limit,
+        'businessId': businessId,
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
     if (!res.isSuccess || res.body == null) {
