@@ -27,7 +27,7 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
   final _searchController = TextEditingController();
 
   final FocusNode _searchFocus = FocusNode();
-  bool _isSearchExpanded = false;
+  final _isSearchExpanded = false.obs;
 
   @override
   void initState() {
@@ -58,6 +58,15 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
     if (raffleId != null && raffleId.isNotEmpty) {
       _controller.initForRaffle(raffleId);
     }
+  }
+
+  /// Fetches the next page once the list is a few rows from its end.
+  /// Deferred: the list builds during layout, where Rx can't change.
+  void _maybeLoadMore(int index, int length) {
+    if (index < length - 4 || !_controller.hasMore) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.loadMore();
+    });
   }
 
   @override
@@ -92,9 +101,9 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                       padding: EdgeInsets.zero,
                       searchController: _searchController,
                       searchFocus: _searchFocus,
-                      isExpanded: _isSearchExpanded,
+                      isExpanded: _isSearchExpanded.value,
                       onToggleExpand: (expanded) {
-                        setState(() => _isSearchExpanded = expanded);
+                        _isSearchExpanded.value = expanded;
                       },
                       onSearchChanged: _controller.onSearchChanged,
                       onClear: () {
@@ -145,9 +154,7 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                 if (_controller.isLoading) {
                   return const SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
+                    child: Center(child: CircularProgressIndicator()),
                   );
                 }
 
@@ -192,18 +199,32 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                 }
 
                 return SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = participants[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: _buildParticipantCard(context, item),
-                      );
-                    },
-                    childCount: participants.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    _maybeLoadMore(index, participants.length);
+                    final item = participants[index];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: _buildParticipantCard(context, item),
+                    );
+                  }, childCount: participants.length),
                 );
               }),
+              Obx(
+                () => SliverToBoxAdapter(
+                  child: _controller.isLoadingMore
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      : const SizedBox(height: 24),
+                ),
+              ),
             ],
           ),
         ),
@@ -219,8 +240,9 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final isCompleted = item.isCompleted;
-    final statusColor =
-        isCompleted ? const Color(0xFF10B981) : colorScheme.primary;
+    final statusColor = isCompleted
+        ? const Color(0xFF10B981)
+        : colorScheme.primary;
 
     return Card(
       elevation: 0,
@@ -231,7 +253,9 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
         side: BorderSide(
           color: isCompleted
               ? const Color(0xFF10B981).withValues(alpha: 0.3)
-              : colorScheme.outlineVariant.withValues(alpha: isDark ? 0.3 : 0.6),
+              : colorScheme.outlineVariant.withValues(
+                  alpha: isDark ? 0.3 : 0.6,
+                ),
         ),
       ),
       child: Padding(
@@ -284,17 +308,11 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                   ),
                   if (item.email.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.email_outlined,
-                      item.email,
-                    ),
+                    _buildDetailRow(Icons.email_outlined, item.email),
                   ],
                   if (item.phone.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.phone_outlined,
-                      item.phone,
-                    ),
+                    _buildDetailRow(Icons.phone_outlined, item.phone),
                   ],
                   if (item.voucherCode != null &&
                       item.voucherCode!.isNotEmpty) ...[
@@ -305,7 +323,9 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                           ClipboardData(text: item.voucherCode!),
                         );
                         HapticFeedback.lightImpact();
-                        SnackbarService.success('Voucher code copied to clipboard.');
+                        SnackbarService.success(
+                          'Voucher code copied to clipboard.',
+                        );
                       },
                       borderRadius: BorderRadius.circular(6),
                       child: Container(
@@ -314,7 +334,9 @@ class _TotalParticipantsScreenState extends State<TotalParticipantsScreen> {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: colorScheme.primaryContainer.withValues(alpha: 0.5),
+                          color: colorScheme.primaryContainer.withValues(
+                            alpha: 0.5,
+                          ),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
                             color: colorScheme.primary.withValues(alpha: 0.3),

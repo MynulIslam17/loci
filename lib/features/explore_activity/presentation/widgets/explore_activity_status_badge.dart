@@ -11,6 +11,8 @@ class ExploreActivityStatusBadge extends StatelessWidget {
   static String labelFor(String raw) {
     final value = raw.trim();
     if (value.isEmpty) return 'Unknown';
+    // Archive sets `cancelled` on the server.
+    if (value.toLowerCase() == 'cancelled') return 'Archived';
 
     return value
         .split(RegExp(r'[_\s-]+'))

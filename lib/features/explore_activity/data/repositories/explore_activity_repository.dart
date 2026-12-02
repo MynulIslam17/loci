@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:loci/core/constants/app_url.dart';
 import 'package:loci/core/network/network_caller.dart';
+import 'package:loci/core/network/network_response.dart';
 
 /// Explore Activity data layer: remote HTTP via [NetworkCaller].
 class ExploreActivityRepository {
@@ -236,11 +237,15 @@ class ExploreActivityRepository {
 
   Future<Map<String, dynamic>> getEventCheckins({
     required String eventId,
+    int page = 1,
+    int limit = 20,
     String? search,
   }) async {
     final res = await _network.getRequest(
       url: AppUrl.eventCheckins(eventId),
       queryParams: {
+        'page': page,
+        'limit': limit,
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
@@ -256,11 +261,15 @@ class ExploreActivityRepository {
 
   Future<Map<String, dynamic>> getRouteCheckins({
     required String routeId,
+    int page = 1,
+    int limit = 20,
     String? search,
   }) async {
     final res = await _network.getRequest(
       url: AppUrl.routeCheckins(routeId),
       queryParams: {
+        'page': page,
+        'limit': limit,
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
@@ -277,7 +286,7 @@ class ExploreActivityRepository {
   Future<Map<String, dynamic>> getRaffleParticipants({
     required String raffleId,
     int page = 1,
-    int limit = 50,
+    int limit = 20,
     String? search,
   }) async {
     final res = await _network.getRequest(
@@ -296,5 +305,55 @@ class ExploreActivityRepository {
 
   Future<String> exportRaffleParticipantsCsv({required String raffleId}) async {
     return _network.getTextBody(url: AppUrl.raffleParticipantsExport(raffleId));
+  }
+
+  String _activityUrl(String type, String id) => switch (type) {
+    'route' => AppUrl.routeDetails(id),
+    'raffle' => AppUrl.rafflesDetails(id),
+    _ => AppUrl.eventDetails(id),
+  };
+
+  /// `draft` ↔ `published` (`PATCH /events|routes|raffles/:id`).
+  Future<void> setActivityStatus({
+    required String type,
+    required String id,
+    required String status,
+  }) async {
+    final res = await _network.patchRequest(
+      url: _activityUrl(type, id),
+      body: {'status': status},
+    );
+    if (!res.isSuccess) throw Exception(_errorOf(res, 'Could not update'));
+  }
+
+  /// Ends the activity (status `cancelled`); attendees keep their history.
+  Future<void> archiveActivity({
+    required String type,
+    required String id,
+  }) async {
+    final res = await _network.patchRequest(
+      url: '${_activityUrl(type, id)}/archive',
+    );
+    if (!res.isSuccess) throw Exception(_errorOf(res, 'Could not archive'));
+  }
+
+  Future<void> deleteActivity({
+    required String type,
+    required String id,
+  }) async {
+    final res = await _network.deleteRequest(url: _activityUrl(type, id));
+    if (!res.isSuccess) throw Exception(_errorOf(res, 'Could not delete'));
+  }
+
+  /// First field error from `{errors: {field: [msg]}}`, else the message.
+  static String _errorOf(NetworkResponse res, String fallback) {
+    final errors = res.body?['errors'];
+    if (errors is Map) {
+      for (final v in errors.values) {
+        final first = v is List && v.isNotEmpty ? v.first : v;
+        if (first is String && first.trim().isNotEmpty) return first;
+      }
+    }
+    return res.errorMessage ?? res.body?['message']?.toString() ?? fallback;
   }
 }

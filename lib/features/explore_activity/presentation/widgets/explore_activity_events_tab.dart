@@ -7,6 +7,7 @@ import 'package:loci/features/explore_activity/presentation/widgets/event_edit_c
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_empty_sliver.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_footer.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_shimmer.dart';
+import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_status_menu.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_tab_scroll.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/error_state.dart';
@@ -103,6 +104,16 @@ class _ExploreActivityEventsTabState extends State<ExploreActivityEventsTab>
           location: event.location,
           attendance: '${event.goingCount} going / ${event.maxAttendees} max',
           organizerName: event.organizerName,
+          trailing: ExploreActivityStatusMenu(
+            type: 'event',
+            id: event.id,
+            title: event.title,
+            status: event.status,
+            onChanged: () => _controller.fetchEvents(
+              forceRefresh: true,
+              businessId: widget.businessId,
+            ),
+          ),
           onEditInfo: () async {
             final result = await widget.searchFocus.guard(
               () => Get.toNamed(

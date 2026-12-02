@@ -7,6 +7,7 @@ import 'package:loci/features/explore_activity/presentation/utils/explore_activi
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_empty_sliver.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_footer.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_shimmer.dart';
+import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_status_menu.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_tab_scroll.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/raffles_edit_card.dart';
 import 'package:loci/features/raffles/data/models/raffle_list_model.dart';
@@ -104,6 +105,16 @@ class _ExploreActivityRafflesTabState extends State<ExploreActivityRafflesTab>
           prizeText: raffle.bundleName,
           imageUrl: raffle.banner,
           organizerName: raffle.organizerName,
+          trailing: ExploreActivityStatusMenu(
+            type: 'raffle',
+            id: raffle.id,
+            title: raffle.title,
+            status: raffle.status,
+            onChanged: () => _controller.fetchRaffles(
+              businessId: widget.businessId,
+              forceRefresh: true,
+            ),
+          ),
           onEdit: () async {
             final result = await widget.searchFocus.guard(
               () => Get.toNamed(

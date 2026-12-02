@@ -24,7 +24,7 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
   final _searchController = TextEditingController();
 
   final FocusNode _searchFocus = FocusNode();
-  bool _isSearchExpanded = false;
+  final _isSearchExpanded = false.obs;
 
   @override
   void initState() {
@@ -33,8 +33,9 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
     if (Get.isRegistered<TotalRsvpController>()) {
       _controller = Get.find<TotalRsvpController>();
     } else {
-      _controller =
-          Get.put(TotalRsvpController(Get.find<ExploreActivityService>()));
+      _controller = Get.put(
+        TotalRsvpController(Get.find<ExploreActivityService>()),
+      );
     }
 
     final args = Get.arguments as Map<String, dynamic>?;
@@ -54,6 +55,15 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
     if (eventId != null && eventId.isNotEmpty) {
       _controller.initForEvent(eventId);
     }
+  }
+
+  /// Fetches the next page once the list is a few rows from its end.
+  /// Deferred: the list builds during layout, where Rx can't change.
+  void _maybeLoadMore(int index, int length) {
+    if (index < length - 4 || !_controller.hasMore) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.loadMore();
+    });
   }
 
   @override
@@ -88,9 +98,9 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
                       padding: EdgeInsets.zero,
                       searchController: _searchController,
                       searchFocus: _searchFocus,
-                      isExpanded: _isSearchExpanded,
+                      isExpanded: _isSearchExpanded.value,
                       onToggleExpand: (expanded) {
-                        setState(() => _isSearchExpanded = expanded);
+                        _isSearchExpanded.value = expanded;
                       },
                       onSearchChanged: _controller.onSearchChanged,
                       onClear: () {
@@ -141,9 +151,7 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
                 if (_controller.isLoading) {
                   return const SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
+                    child: Center(child: CircularProgressIndicator()),
                   );
                 }
 
@@ -188,18 +196,32 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
                 }
 
                 return SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final attendee = attendees[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: _buildAttendeeCard(context, attendee),
-                      );
-                    },
-                    childCount: attendees.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    _maybeLoadMore(index, attendees.length);
+                    final attendee = attendees[index];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: _buildAttendeeCard(context, attendee),
+                    );
+                  }, childCount: attendees.length),
                 );
               }),
+              Obx(
+                () => SliverToBoxAdapter(
+                  child: _controller.isLoadingMore
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      : const SizedBox(height: 24),
+                ),
+              ),
             ],
           ),
         ),
@@ -207,10 +229,7 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
     );
   }
 
-  Widget _buildAttendeeCard(
-    BuildContext context,
-    RsvpAttendeeModel attendee,
-  ) {
+  Widget _buildAttendeeCard(BuildContext context, RsvpAttendeeModel attendee) {
     final colorScheme = context.colorScheme;
     final statusColor = attendee.status.toLowerCase() == 'going'
         ? colorScheme.primary
@@ -272,10 +291,7 @@ class _TotalRsvpScreenState extends State<TotalRsvpScreen> {
                   ),
                   if (attendee.email.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.email_outlined,
-                      attendee.email,
-                    ),
+                    _buildDetailRow(Icons.email_outlined, attendee.email),
                   ],
                   if (attendee.formattedDate.isNotEmpty) ...[
                     const SizedBox(height: 4),
