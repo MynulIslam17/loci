@@ -40,6 +40,9 @@ class EventModel {
   final String? organizerAvatar;
   final RsvpStatus myRsvpStatus;
 
+  /// draft | published | cancelled (archived) | completed; empty if absent.
+  final String status;
+
   EventModel({
     required this.id,
     required this.coverImage,
@@ -55,6 +58,7 @@ class EventModel {
     this.organizerAvatar,
     required this.isPublic,
     required this.myRsvpStatus,
+    this.status = '',
   });
 
   /// Human-friendly date for display, e.g. "Jul 20, 2026 · 06:30".
@@ -89,6 +93,7 @@ class EventModel {
       organizerAvatar: json['organizerBusiness']?['logo'],
       isPublic: json['isPublic'] ?? false,
       myRsvpStatus: RsvpStatus.fromString(json['myRsvpStatus']),
+      status: json['status']?.toString() ?? '',
     );
   }
 
@@ -110,6 +115,7 @@ class EventModel {
         'logo': organizerAvatar,
       },
       'myRsvpStatus': myRsvpStatus.name,
+      'status': status,
     };
   }
 
@@ -129,6 +135,7 @@ class EventModel {
     String? organizerName,
     String? organizerAvatar,
     RsvpStatus? myRsvpStatus,
+    String? status,
   }) {
     return EventModel(
       id: id ?? this.id,
@@ -145,6 +152,7 @@ class EventModel {
       organizerName: organizerName ?? this.organizerName,
       organizerAvatar: organizerAvatar ?? this.organizerAvatar,
       myRsvpStatus: myRsvpStatus ?? this.myRsvpStatus,
+      status: status ?? this.status,
     );
   }
 }

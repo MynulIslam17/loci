@@ -6,6 +6,8 @@ import 'package:loci/features/explore_activity/presentation/utils/explore_activi
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_empty_sliver.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_footer.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_list_shimmer.dart';
+import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_status_menu.dart';
+import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_visibility_badge.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/explore_activity_tab_scroll.dart';
 import 'package:loci/features/explore_activity/presentation/widgets/route_edit_card.dart';
 import 'package:loci/routes/app_routes.dart';
@@ -103,6 +105,19 @@ class _ExploreActivityRoutesTabState extends State<ExploreActivityRoutesTab>
           openingTime: route.openingTime,
           availabilityType: RouteType.displayLabel(route.availabilityType),
           isPublic: route.isRoutePublic,
+          trailing: ExploreActivityStatusMenu(
+            type: 'route',
+            id: route.routeId,
+            title: route.title,
+            status: route.status,
+            leading: ExploreActivityVisibilityBadge(
+              isPublic: route.isRoutePublic,
+            ),
+            onChanged: () => _controller.fetchRoutes(
+              businessId: widget.businessId,
+              forceRefresh: true,
+            ),
+          ),
           onEdit: () async {
             final result = await widget.searchFocus.guard(
               () => Get.toNamed(

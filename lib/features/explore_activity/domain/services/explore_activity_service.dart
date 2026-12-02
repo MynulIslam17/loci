@@ -7,6 +7,7 @@ import 'package:loci/features/raffles/data/models/raffle_list_model.dart';
 import 'package:loci/features/routes/data/models/route_detail_model.dart';
 import 'package:loci/features/routes/data/models/route_list_model.dart';
 import 'package:loci/features/explore_activity/data/models/activity_attendee_model.dart';
+import 'package:loci/features/explore_activity/data/models/attendee_page.dart';
 import 'package:loci/features/explore_activity/data/models/update_event_request_model.dart';
 import 'package:loci/features/explore_activity/data/models/update_raffle_request_model.dart';
 import 'package:loci/features/explore_activity/data/models/update_route_request_model.dart';
@@ -155,10 +156,10 @@ class ExploreActivityService {
     return res['message']?.toString() ?? 'Created successfully';
   }
 
-  Future<List<RsvpAttendeeModel>> getEventRsvpList({
+  Future<AttendeePage<RsvpAttendeeModel>> getEventRsvpList({
     required String eventId,
     int page = 1,
-    int limit = 50,
+    int limit = 20,
     String? search,
   }) async {
     final body = await _repository.getEventRsvpList(
@@ -167,68 +168,55 @@ class ExploreActivityService {
       limit: limit,
       search: search,
     );
-    final rawList = body['data'];
-    if (rawList is List) {
-      return rawList
-          .whereType<Map<String, dynamic>>()
-          .map((json) => RsvpAttendeeModel.fromJson(json))
-          .toList();
-    }
-    return [];
+    return AttendeePage.fromBody(body, RsvpAttendeeModel.fromJson);
   }
 
   Future<String> exportEventRsvpCsv({required String eventId}) {
     return _repository.exportEventRsvpCsv(eventId: eventId);
   }
 
-  Future<List<CheckInAttendeeModel>> getEventCheckins({
+  Future<AttendeePage<CheckInAttendeeModel>> getEventCheckins({
     required String eventId,
+    int page = 1,
+    int limit = 20,
     String? search,
   }) async {
     final body = await _repository.getEventCheckins(
       eventId: eventId,
+      page: page,
+      limit: limit,
       search: search,
     );
-    final rawList = body['data'];
-    if (rawList is List) {
-      return rawList
-          .whereType<Map<String, dynamic>>()
-          .map((json) => CheckInAttendeeModel.fromJson(json))
-          .toList();
-    }
-    return [];
+    return AttendeePage.fromBody(body, CheckInAttendeeModel.fromJson);
   }
 
   Future<String> exportEventCheckinsCsv({required String eventId}) {
     return _repository.exportEventCheckinsCsv(eventId: eventId);
   }
 
-  Future<List<CheckInAttendeeModel>> getRouteCheckins({
+  Future<AttendeePage<CheckInAttendeeModel>> getRouteCheckins({
     required String routeId,
+    int page = 1,
+    int limit = 20,
     String? search,
   }) async {
     final body = await _repository.getRouteCheckins(
       routeId: routeId,
+      page: page,
+      limit: limit,
       search: search,
     );
-    final rawList = body['data'];
-    if (rawList is List) {
-      return rawList
-          .whereType<Map<String, dynamic>>()
-          .map((json) => CheckInAttendeeModel.fromJson(json))
-          .toList();
-    }
-    return [];
+    return AttendeePage.fromBody(body, CheckInAttendeeModel.fromJson);
   }
 
   Future<String> exportRouteCheckinsCsv({required String routeId}) {
     return _repository.exportRouteCheckinsCsv(routeId: routeId);
   }
 
-  Future<List<RaffleParticipantAttendeeModel>> getRaffleParticipants({
+  Future<AttendeePage<RaffleParticipantAttendeeModel>> getRaffleParticipants({
     required String raffleId,
     int page = 1,
-    int limit = 50,
+    int limit = 20,
     String? search,
   }) async {
     final body = await _repository.getRaffleParticipants(
@@ -237,17 +225,26 @@ class ExploreActivityService {
       limit: limit,
       search: search,
     );
-    final rawList = body['data'];
-    if (rawList is List) {
-      return rawList
-          .whereType<Map<String, dynamic>>()
-          .map((json) => RaffleParticipantAttendeeModel.fromJson(json))
-          .toList();
-    }
-    return [];
+    return AttendeePage.fromBody(
+      body,
+      RaffleParticipantAttendeeModel.fromJson,
+    );
   }
 
   Future<String> exportRaffleParticipantsCsv({required String raffleId}) {
     return _repository.exportRaffleParticipantsCsv(raffleId: raffleId);
   }
+
+  /// [type] is `event`, `route` or `raffle`; [status] `draft` or `published`.
+  Future<void> setActivityStatus({
+    required String type,
+    required String id,
+    required String status,
+  }) => _repository.setActivityStatus(type: type, id: id, status: status);
+
+  Future<void> archiveActivity({required String type, required String id}) =>
+      _repository.archiveActivity(type: type, id: id);
+
+  Future<void> deleteActivity({required String type, required String id}) =>
+      _repository.deleteActivity(type: type, id: id);
 }

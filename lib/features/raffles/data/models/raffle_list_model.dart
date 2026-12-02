@@ -47,6 +47,9 @@ class RaffleModel {
   final int participantCount;
   final int completionPercentage;
 
+  /// draft | published | cancelled (archived) | completed; empty if absent.
+  final String status;
+
   RaffleModel({
     required this.id,
     required this.title,
@@ -62,6 +65,7 @@ class RaffleModel {
     this.isParticipating = false,
     this.participantCount = 0,
     this.completionPercentage = 0,
+    this.status = '',
   });
 
   factory RaffleModel.fromJson(dynamic rawJson) {
@@ -109,6 +113,7 @@ class RaffleModel {
       participantCount: (json['participantCount'] as num?)?.toInt() ?? 0,
       completionPercentage:
           (myProgress['completionPercentage'] as num?)?.toInt() ?? 0,
+      status: json['status']?.toString() ?? '',
     );
   }
 
@@ -128,6 +133,7 @@ class RaffleModel {
     bool? isParticipating,
     int? participantCount,
     int? completionPercentage,
+    String? status,
   }) {
     return RaffleModel(
       id: id ?? this.id,
@@ -144,6 +150,7 @@ class RaffleModel {
       isParticipating: isParticipating ?? this.isParticipating,
       participantCount: participantCount ?? this.participantCount,
       completionPercentage: completionPercentage ?? this.completionPercentage,
+      status: status ?? this.status,
     );
   }
 }

@@ -15,6 +15,7 @@ class RouteEditCard extends StatelessWidget {
     required this.imageUrl,
     required this.onEdit,
     required this.onView,
+    this.trailing,
   });
 
   final String title;
@@ -27,6 +28,9 @@ class RouteEditCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onView;
 
+  /// Replaces the visibility badge, e.g. with the owner's status menu.
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
     return ExploreActivityListCard(
@@ -35,7 +39,8 @@ class RouteEditCard extends StatelessWidget {
       description: description,
       onEdit: onEdit,
       onView: onView,
-      titleTrailing: ExploreActivityVisibilityBadge(isPublic: isPublic),
+      titleTrailing:
+          trailing ?? ExploreActivityVisibilityBadge(isPublic: isPublic),
       meta: [
         ExploreActivityCompactMeta(
           icon: Icons.location_on_outlined,

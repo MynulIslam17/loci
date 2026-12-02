@@ -14,6 +14,7 @@ class RaffleEditCard extends StatelessWidget {
     required this.organizerName,
     required this.onEdit,
     required this.onView,
+    this.trailing,
   });
 
   final String title;
@@ -25,6 +26,9 @@ class RaffleEditCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onView;
 
+  /// Title corner, e.g. the owner's status menu.
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
     return ExploreActivityListCard(
@@ -33,6 +37,7 @@ class RaffleEditCard extends StatelessWidget {
       description: description,
       onEdit: onEdit,
       onView: onView,
+      titleTrailing: trailing,
       contentPadding: const EdgeInsets.all(16),
       highlight: ExploreActivityRafflePrizeChip(label: prizeText),
       meta: [

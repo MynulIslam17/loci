@@ -25,7 +25,7 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
   final _searchController = TextEditingController();
 
   final FocusNode _searchFocus = FocusNode();
-  bool _isSearchExpanded = false;
+  final _isSearchExpanded = false.obs;
 
   @override
   void initState() {
@@ -34,14 +34,16 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
     if (Get.isRegistered<TotalCheckinController>()) {
       _controller = Get.find<TotalCheckinController>();
     } else {
-      _controller =
-          Get.put(TotalCheckinController(Get.find<ExploreActivityService>()));
+      _controller = Get.put(
+        TotalCheckinController(Get.find<ExploreActivityService>()),
+      );
     }
 
     final args = Get.arguments as Map<String, dynamic>?;
     title = args?['title']?.toString() ?? 'Total Check-Ins';
 
-    String? entityId = args?['entityId']?.toString() ??
+    String? entityId =
+        args?['entityId']?.toString() ??
         args?['eventId']?.toString() ??
         args?['routeId']?.toString();
     String type = args?['type']?.toString().toLowerCase() ?? 'event';
@@ -67,6 +69,15 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
     if (entityId != null && entityId.isNotEmpty) {
       _controller.initForActivity(entityId: entityId, type: type);
     }
+  }
+
+  /// Fetches the next page once the list is a few rows from its end.
+  /// Deferred: the list builds during layout, where Rx can't change.
+  void _maybeLoadMore(int index, int length) {
+    if (index < length - 4 || !_controller.hasMore) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.loadMore();
+    });
   }
 
   @override
@@ -101,9 +112,9 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
                       padding: EdgeInsets.zero,
                       searchController: _searchController,
                       searchFocus: _searchFocus,
-                      isExpanded: _isSearchExpanded,
+                      isExpanded: _isSearchExpanded.value,
                       onToggleExpand: (expanded) {
-                        setState(() => _isSearchExpanded = expanded);
+                        _isSearchExpanded.value = expanded;
                       },
                       onSearchChanged: _controller.onSearchChanged,
                       onClear: () {
@@ -154,9 +165,7 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
                 if (_controller.isLoading) {
                   return const SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(
-                      child: CircularProgressIndicator(),
-                    ),
+                    child: Center(child: CircularProgressIndicator()),
                   );
                 }
 
@@ -201,18 +210,32 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
                 }
 
                 return SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final attendee = attendees[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: _buildAttendeeCard(context, attendee),
-                      );
-                    },
-                    childCount: attendees.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    _maybeLoadMore(index, attendees.length);
+                    final attendee = attendees[index];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: _buildAttendeeCard(context, attendee),
+                    );
+                  }, childCount: attendees.length),
                 );
               }),
+              Obx(
+                () => SliverToBoxAdapter(
+                  child: _controller.isLoadingMore
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      : const SizedBox(height: 24),
+                ),
+              ),
             ],
           ),
         ),
@@ -258,24 +281,15 @@ class _TotalCheckInScreenState extends State<TotalCheckInScreen> {
                   ),
                   if (attendee.company.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.business_outlined,
-                      attendee.company,
-                    ),
+                    _buildDetailRow(Icons.business_outlined, attendee.company),
                   ],
                   if (attendee.email.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.email_outlined,
-                      attendee.email,
-                    ),
+                    _buildDetailRow(Icons.email_outlined, attendee.email),
                   ],
                   if (attendee.phone.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    _buildDetailRow(
-                      Icons.phone_outlined,
-                      attendee.phone,
-                    ),
+                    _buildDetailRow(Icons.phone_outlined, attendee.phone),
                   ],
                   if (attendee.formattedDate.isNotEmpty) ...[
                     const SizedBox(height: 4),

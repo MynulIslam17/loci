@@ -14,6 +14,7 @@ class EventEditCard extends StatelessWidget {
     this.organizerName,
     this.onEditInfo,
     this.onViewDetails,
+    this.trailing,
   });
 
   final String title;
@@ -26,6 +27,9 @@ class EventEditCard extends StatelessWidget {
   final VoidCallback? onEditInfo;
   final VoidCallback? onViewDetails;
 
+  /// Title corner, e.g. the owner's status menu.
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
     return ExploreActivityListCard(
@@ -34,6 +38,7 @@ class EventEditCard extends StatelessWidget {
       description: description,
       onEdit: onEditInfo,
       onView: onViewDetails,
+      titleTrailing: trailing,
       organizerLine:
           organizerName != null && organizerName!.isNotEmpty
               ? 'by $organizerName'
