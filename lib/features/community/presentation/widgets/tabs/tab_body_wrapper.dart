@@ -45,8 +45,12 @@ class TabBodyWrapper extends StatelessWidget {
         final colors = Theme.of(context).colorScheme;
 
         final showListShimmer = error == null && isLoading && !hasLoaded;
-        final showError = hasLoaded && error != null && items.isEmpty;
-        final showEmpty = hasLoaded &&
+        // A failed first load never sets [hasLoaded], so the error must not
+        // depend on it — otherwise the tab is left blank with no way to retry.
+        final showError =
+            error != null && items.isEmpty && !isLoading && !isRefreshing;
+        final showEmpty =
+            hasLoaded &&
             !isLoading &&
             !isRefreshing &&
             items.isEmpty &&
@@ -66,16 +70,15 @@ class TabBodyWrapper extends StatelessWidget {
           showListShimmer: showListShimmer,
           showError: showError,
           showEmpty: showEmpty,
+          searchQuery: controller.searchQueryFor(tabType),
           error: error,
           shimmerBuilder: shimmerBuilder,
           builder: builder,
           isPaginationLoading: controller.isPaginationLoadingFor(tabType),
           isRefreshing: isRefreshing,
           onRefresh: () => controller.refreshTabWithCommunityMeta(tabType),
-          onRetry: () => controller.fetchAnnouncements(
-            type: tabType,
-            isRefresh: true,
-          ),
+          onRetry: () =>
+              controller.fetchAnnouncements(type: tabType, isRefresh: true),
           onLoadMore: () => controller.fetchMoreAnnouncements(type: tabType),
           canLoadMore: controller.hasMoreFor(tabType),
           isActiveTab: controller.currentType.value == tabType,
@@ -104,6 +107,7 @@ class _TabScrollContent extends StatelessWidget {
     required this.showListShimmer,
     required this.showError,
     required this.showEmpty,
+    this.searchQuery = '',
     required this.error,
     required this.shimmerBuilder,
     required this.builder,
@@ -124,6 +128,7 @@ class _TabScrollContent extends StatelessWidget {
   final bool showListShimmer;
   final bool showError;
   final bool showEmpty;
+  final String searchQuery;
   final String? error;
   final Widget Function(BuildContext context)? shimmerBuilder;
   final Widget Function() builder;
@@ -158,7 +163,7 @@ class _TabScrollContent extends StatelessWidget {
   Widget _buildScrollView(BuildContext context) {
     return AdaptiveRefresh(
       onRefresh: onRefresh,
-        child: NotificationListener<ScrollNotification>(
+      child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
           if (!isActiveTab) return false;
           // Ignore nested scrollables (e.g. business mention results list)
@@ -193,9 +198,7 @@ class _TabScrollContent extends StatelessWidget {
               if (!headerAboveList && stickyHeader != null && !showError)
                 SliverToBoxAdapter(child: stickyHeader!),
               if (showListShimmer)
-                SliverToBoxAdapter(
-                  child: _tabListShimmer(context),
-                )
+                SliverToBoxAdapter(child: _tabListShimmer(context))
               else if (showError)
                 SliverFillRemaining(
                   hasScrollBody: false,
@@ -209,7 +212,10 @@ class _TabScrollContent extends StatelessWidget {
               else if (showEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: CommunityTabEmptyState(type: tabType),
+                  child: CommunityTabEmptyState(
+                    type: tabType,
+                    searchQuery: searchQuery,
+                  ),
                 )
               else ...[
                 SliverToBoxAdapter(child: builder()),
@@ -220,8 +226,7 @@ class _TabScrollContent extends StatelessWidget {
               ],
               SliverPadding(
                 padding: EdgeInsets.only(
-                  bottom:
-                      IosGlassBottomNavBar.overlayBottomInset(context) + 30,
+                  bottom: IosGlassBottomNavBar.overlayBottomInset(context) + 30,
                 ),
               ),
             ],

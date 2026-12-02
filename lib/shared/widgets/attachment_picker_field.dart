@@ -57,6 +57,13 @@ class AttachmentPickerField extends StatelessWidget {
         const SizedBox(height: 12),
         selectedFile == null
             ? _AddAttachmentPrompt(label: emptyLabel, onTap: onPickFile)
+            : _AttachmentKind.fromPath(selectedFile!.path) ==
+                  _AttachmentKind.image
+            ? _AttachedImagePreview(
+                file: selectedFile!,
+                onChange: onPickFile,
+                onRemove: onRemoveFile,
+              )
             : _AttachedFileCard(file: selectedFile!, onRemove: onRemoveFile),
       ],
     );
@@ -140,6 +147,111 @@ class _AttachedFileCard extends StatelessWidget {
               icon: const Icon(Icons.delete_outline, color: AppColors.danger),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A picked photo is shown as the photo itself (how it will look in the
+/// post), not as a generated file name, with Change and Remove on top.
+class _AttachedImagePreview extends StatelessWidget {
+  const _AttachedImagePreview({
+    required this.file,
+    required this.onChange,
+    required this.onRemove,
+  });
+
+  final File file;
+  final VoidCallback onChange;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.file(
+              file,
+              fit: BoxFit.cover,
+              semanticLabel: 'Selected image',
+              errorBuilder: (_, _, _) => ColoredBox(
+                color: colors.surfaceContainerHigh,
+                child: Icon(
+                  Icons.broken_image_outlined,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: Row(
+                children: [
+                  _OverlayButton(
+                    icon: Icons.edit_outlined,
+                    label: 'Change',
+                    onTap: onChange,
+                  ),
+                  const SizedBox(width: 8),
+                  _OverlayButton(
+                    icon: Icons.delete_outline,
+                    label: 'Remove',
+                    onTap: onRemove,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OverlayButton extends StatelessWidget {
+  const _OverlayButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.55),
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: Colors.white),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: AppTextStyle.textSm(
+                    color: Colors.white,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

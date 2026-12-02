@@ -20,10 +20,16 @@ class PostCardWidget extends StatelessWidget {
   final void Function(String postId)? onCommentTap;
   final void Function(String postId)? onClickPoll;
 
+  /// Author / community owner only; null hides the "Delete post" menu.
+  final VoidCallback? onDelete;
+
   // Mention field — text changes & submit
   final void Function(String postId, String query)? onMentionChanged;
-  final Future<void> Function(String postId, String text, String image)?
+  final Future<void> Function(String postId, BrowseBusinessModel business)?
   onMentionSubmit;
+
+  /// Mention search also lists Google places (community polls only).
+  final bool mentionIncludePlaces;
   final void Function(String postId, BrowseBusinessModel business)?
   onMentionBusinessSelected;
 
@@ -50,8 +56,10 @@ class PostCardWidget extends StatelessWidget {
     this.onLikeTap,
     this.onCommentTap,
     this.onClickPoll,
+    this.onDelete,
     this.onMentionChanged,
     this.onMentionSubmit,
+    this.mentionIncludePlaces = false,
     this.onMentionBusinessSelected,
     this.onMentionFocusChanged,
     this.mentionSuggestions = const [],
@@ -77,7 +85,8 @@ class PostCardWidget extends StatelessWidget {
       currentUserId: currentUserId,
       currentUserImage: currentUserImage,
     );
-    final isMine = currentUserId != null &&
+    final isMine =
+        currentUserId != null &&
         currentUserId!.isNotEmpty &&
         vm.authorId == currentUserId;
     final headerCacheKey = isMine && headerImage.isNotEmpty
@@ -101,6 +110,7 @@ class PostCardWidget extends StatelessWidget {
               imagePath: headerImage,
               imageCacheKey: headerCacheKey,
               isModerator: vm.isModerator,
+              onDelete: onDelete,
             ),
             const SizedBox(height: 8),
             ExpandableText(text: vm.text, trimLines: 2),
@@ -129,6 +139,7 @@ class PostCardWidget extends StatelessWidget {
                 onChanged: onMentionChanged,
                 onBusinessSelected: onMentionBusinessSelected,
                 onSubmit: onMentionSubmit,
+                includePlaces: mentionIncludePlaces,
                 onFocusChanged: onMentionFocusChanged,
                 onLoadMore: onMentionLoadMore,
               ),

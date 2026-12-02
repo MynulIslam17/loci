@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:gal/gal.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:screenshot/screenshot.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../core/utils/show_snackbar.dart';
 
 class CustomQrCode extends StatelessWidget {
@@ -31,6 +34,7 @@ class CustomQrCode extends StatelessWidget {
     required String title,
     String? subtitle,
     String? appName,
+    String? shareText,
   }) {
     showModalBottomSheet(
       context: context,
@@ -42,6 +46,7 @@ class CustomQrCode extends StatelessWidget {
         title: title,
         subtitle: subtitle,
         appName: appName,
+        shareText: shareText,
       ),
     );
   }
@@ -50,6 +55,68 @@ class CustomQrCode extends StatelessWidget {
   /// DOWNLOAD IMAGE (FINAL DESIGN)
   /// ===============================
   static Future<void> download(
+    String data, {
+    BuildContext? context,
+    String? title,
+    String? subtitle,
+    String? appName,
+  }) async {
+    final image = await renderCard(
+      data,
+      context: context,
+      title: title,
+      subtitle: subtitle,
+      appName: appName,
+    );
+
+    var hasAccess = await Gal.hasAccess();
+    if (!hasAccess) {
+      hasAccess = await Gal.requestAccess();
+    }
+    if (!hasAccess) {
+      throw Exception('Gallery access denied');
+    }
+
+    await Gal.putImageBytes(image, name: 'loci_qr_code');
+  }
+
+  /// Opens the system share sheet with the same QR card image as [download].
+  /// [origin] anchors the share popover on iPad.
+  static Future<void> share(
+    String data, {
+    BuildContext? context,
+    String? title,
+    String? subtitle,
+    String? appName,
+    String? text,
+    Rect? origin,
+  }) async {
+    final image = await renderCard(
+      data,
+      context: context,
+      title: title,
+      subtitle: subtitle,
+      appName: appName,
+    );
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [
+          XFile.fromData(
+            image,
+            name: 'loci_qr_code.png',
+            mimeType: 'image/png',
+          ),
+        ],
+        fileNameOverrides: const ['loci_qr_code.png'],
+        text: text,
+        subject: title,
+        sharePositionOrigin: origin,
+      ),
+    );
+  }
+
+  /// The branded QR card as PNG bytes.
+  static Future<Uint8List> renderCard(
     String data, {
     BuildContext? context,
     String? title,
@@ -85,16 +152,7 @@ class CustomQrCode extends StatelessWidget {
     if (image.isEmpty) {
       throw Exception('Could not generate QR image');
     }
-
-    var hasAccess = await Gal.hasAccess();
-    if (!hasAccess) {
-      hasAccess = await Gal.requestAccess();
-    }
-    if (!hasAccess) {
-      throw Exception('Gallery access denied');
-    }
-
-    await Gal.putImageBytes(image, name: 'loci_qr_code');
+    return image;
   }
 
   static Widget _downloadCard({
@@ -190,11 +248,16 @@ class _QrBottomSheet extends StatefulWidget {
   final String? subtitle;
   final String? appName;
 
+  /// When set, a Share button is shown next to Download and this text goes
+  /// with the shared image.
+  final String? shareText;
+
   const _QrBottomSheet({
     required this.data,
     required this.title,
     this.subtitle,
     this.appName,
+    this.shareText,
   });
 
   @override
@@ -203,6 +266,34 @@ class _QrBottomSheet extends StatefulWidget {
 
 class _QrBottomSheetState extends State<_QrBottomSheet> {
   final RxBool _isDownloading = false.obs;
+  final RxBool _isSharing = false.obs;
+  final GlobalKey _shareButtonKey = GlobalKey();
+
+  Future<void> _onShare() async {
+    _isSharing.value = true;
+    try {
+      final box =
+          _shareButtonKey.currentContext?.findRenderObject() as RenderBox?;
+      final origin = box != null && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : null;
+      await CustomQrCode.share(
+        widget.data,
+        context: context,
+        title: widget.title,
+        subtitle: widget.subtitle,
+        appName: widget.appName,
+        text: widget.shareText,
+        origin: origin,
+      );
+    } catch (e) {
+      SnackbarService.error(
+        e.toString().replaceFirst('Exception: ', 'Could not share QR code: '),
+      );
+    } finally {
+      if (mounted) _isSharing.value = false;
+    }
+  }
 
   Future<void> _onDownload() async {
     _isDownloading.value = true;
@@ -293,14 +384,44 @@ class _QrBottomSheetState extends State<_QrBottomSheet> {
 
           const SizedBox(height: 24),
 
-          /// download button
-          Obx(
-            () => CustomButton(
+          /// download (+ optional share) buttons
+          Obx(() {
+            final busy = _isDownloading.value || _isSharing.value;
+            final download = CustomButton(
               text: "Download",
               isLoading: _isDownloading.value,
-              onPressed: _isDownloading.value ? null : _onDownload,
-            ),
-          ),
+              onPressed: busy ? null : _onDownload,
+            );
+            if (widget.shareText == null) return download;
+            return Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    key: _shareButtonKey,
+                    height: 54,
+                    child: OutlinedButton.icon(
+                      onPressed: busy ? null : _onShare,
+                      icon: _isSharing.value
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.ios_share_rounded, size: 20),
+                      label: const Text('Share'),
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: download),
+              ],
+            );
+          }),
         ],
       ),
     );

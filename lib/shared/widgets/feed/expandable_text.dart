@@ -24,7 +24,7 @@ class _ExpandableTextState extends State<ExpandableText> {
         final textPainter = TextPainter(
           text: TextSpan(
             text: widget.text,
-            style: AppTextStyle.textSm(color: theme.primary),
+            style: AppTextStyle.textSm(color: theme.onSurface),
           ),
           maxLines: widget.trimLines,
           textDirection: TextDirection.ltr,
@@ -44,7 +44,7 @@ class _ExpandableTextState extends State<ExpandableText> {
                 overflow: isExpanded.value
                     ? TextOverflow.visible
                     : TextOverflow.ellipsis,
-                style: AppTextStyle.textSm(color: theme.primary),
+                style: AppTextStyle.textSm(color: theme.onSurface),
               ),
               if (isLongText)
                 GestureDetector(
@@ -57,7 +57,7 @@ class _ExpandableTextState extends State<ExpandableText> {
                       isExpanded.value ? "See less" : "See more",
                       style: AppTextStyle.textSm(
                         weight: FontWeight.w700,
-                        color: theme.onSurface,
+                        color: theme.primary,
                       ),
                     ),
                   ),

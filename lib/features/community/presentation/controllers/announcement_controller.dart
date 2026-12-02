@@ -26,10 +26,7 @@ class AnnouncementController extends GetxController {
   final _searchDebounce = <AnnouncementType, Timer?>{};
 
   AnnouncementTypeCache _cacheFor(AnnouncementType type) {
-    return _cacheByType.putIfAbsent(
-      type,
-      () => AnnouncementTypeCache(type),
-    );
+    return _cacheByType.putIfAbsent(type, () => AnnouncementTypeCache(type));
   }
 
   RxInt revisionFor(AnnouncementType type) {
@@ -108,8 +105,7 @@ class AnnouncementController extends GetxController {
       cache.isLoading = true;
       _bump(AnnouncementType.question);
 
-      final generation =
-          hadPreviousCommunity ? _feedLoadGeneration : null;
+      final generation = hadPreviousCommunity ? _feedLoadGeneration : null;
       await fetchAnnouncements(
         type: AnnouncementType.question,
         isRefresh: true,
@@ -160,7 +156,10 @@ class AnnouncementController extends GetxController {
     fetchAnnouncements(type: type, isRefresh: true);
   }
 
-  void _beginAnnouncementFetch(AnnouncementTypeCache cache, {required bool isRefresh}) {
+  void _beginAnnouncementFetch(
+    AnnouncementTypeCache cache, {
+    required bool isRefresh,
+  }) {
     final isFirstLoad = !cache.hasLoaded;
     if (isFirstLoad) {
       cache.isLoading = true;
@@ -187,6 +186,7 @@ class AnnouncementController extends GetxController {
     if (_communityId == null) return;
 
     final cache = _cacheFor(type);
+    final int requestId = ++cache.requestSeq;
 
     try {
       _beginAnnouncementFetch(cache, isRefresh: isRefresh);
@@ -209,6 +209,8 @@ class AnnouncementController extends GetxController {
       if (loadGeneration != null && loadGeneration != _feedLoadGeneration) {
         return;
       }
+      // A newer search or refresh for this tab started meanwhile.
+      if (requestId != cache.requestSeq) return;
 
       if (isRefresh) {
         cache.ids.clear();
@@ -220,11 +222,15 @@ class AnnouncementController extends GetxController {
       if (loadGeneration != null && loadGeneration != _feedLoadGeneration) {
         return;
       }
+      if (requestId != cache.requestSeq) return;
       cache.errorMessage = e.toString().replaceFirst('Exception: ', '');
     } finally {
-      _endAnnouncementFetch(cache);
-      if (loadGeneration == null || loadGeneration == _feedLoadGeneration) {
-        _bump(type);
+      // Only the latest request clears the loading state.
+      if (requestId == cache.requestSeq) {
+        _endAnnouncementFetch(cache);
+        if (loadGeneration == null || loadGeneration == _feedLoadGeneration) {
+          _bump(type);
+        }
       }
     }
   }
@@ -241,6 +247,7 @@ class AnnouncementController extends GetxController {
       return;
     }
 
+    final int requestId = cache.requestSeq;
     try {
       cache.isPaginationLoading = true;
       _bump(tab);
@@ -254,9 +261,12 @@ class AnnouncementController extends GetxController {
         search: cache.searchQuery.isNotEmpty ? cache.searchQuery : null,
       );
 
+      // A search or refresh restarted the list: this page is stale.
+      if (requestId != cache.requestSeq) return;
       _appendAnnouncements(result.data, cache);
       cache.meta = result.meta;
     } catch (e) {
+      if (requestId != cache.requestSeq) return;
       cache.currentPage--;
       cache.errorMessage = e.toString().replaceFirst('Exception: ', '');
     } finally {
@@ -266,10 +276,7 @@ class AnnouncementController extends GetxController {
   }
 
   Future<void> refreshAnnouncements([AnnouncementType? type]) async {
-    await fetchAnnouncements(
-      type: type ?? currentType.value,
-      isRefresh: true,
-    );
+    await fetchAnnouncements(type: type ?? currentType.value, isRefresh: true);
   }
 
   /// Pull-to-refresh: reload the active tab and community meta (members, QR, etc.).
@@ -367,6 +374,42 @@ class AnnouncementController extends GetxController {
     _bumpAllTabsContaining(announcementId);
   }
 
+  /// Drops a deleted post from every tab.
+  void removeAnnouncement(String announcementId) {
+    for (final entry in _cacheByType.entries) {
+      if (entry.value.ids.remove(announcementId)) _bump(entry.key);
+    }
+    announcementMap.remove(announcementId);
+    votedOptionIds.remove(announcementId);
+    announcementMap.refresh();
+  }
+
+  /// Drops a deleted poll option; its votes leave the total too.
+  void removePollOption(String announcementId, String optionId) {
+    final post = announcementMap[announcementId];
+    final options = post?.pollOptions;
+    if (post == null || options == null) return;
+    final removed = options.where((o) => o.id == optionId).firstOrNull;
+    if (removed == null) return;
+
+    final total = ((post.totalVotes ?? 0) - removed.voteCount)
+        .clamp(0, 1 << 31)
+        .toInt();
+    announcementMap[announcementId] = post.copyWith(
+      totalVotes: total,
+      pollOptions: [
+        for (final o in options)
+          if (o.id != optionId)
+            o.copyWith(percentage: total > 0 ? o.voteCount / total * 100 : 0),
+      ],
+    );
+    if (votedOptionIds[announcementId] == optionId) {
+      votedOptionIds.remove(announcementId);
+    }
+    announcementMap.refresh();
+    _bumpAllTabsContaining(announcementId);
+  }
+
   void replaceAnnouncement(AnnouncementModel updated) {
     announcementMap[updated.id] = updated;
     announcementMap.refresh();
@@ -411,11 +454,43 @@ class AnnouncementController extends GetxController {
   void updatePollOption(String announcementId, PollOption option) {
     final post = announcementMap[announcementId];
     if (post == null) return;
+    final existing = post.pollOptions ?? const <PollOption>[];
+    // The server may already have it (e.g. a retry); never show it twice.
+    if (option.id.isNotEmpty && existing.any((o) => o.id == option.id)) {
+      return;
+    }
     announcementMap[announcementId] = post.copyWith(
-      pollOptions: [...(post.pollOptions ?? []), option],
+      pollOptions: [...existing, option],
     );
     announcementMap.refresh();
     _bumpAllTabsContaining(announcementId);
+  }
+
+  /// Replaces only the poll options of a post, keeping its author, text,
+  /// counts and like state.
+  void replacePollOptions(String announcementId, List<PollOption> options) {
+    final post = announcementMap[announcementId];
+    if (post == null) return;
+    announcementMap[announcementId] = post.copyWith(pollOptions: options);
+    announcementMap.refresh();
+    _bumpAllTabsContaining(announcementId);
+  }
+
+  /// Applies an add-option response to the post already on screen.
+  /// Returns false when the post isn't loaded, so the caller can refetch.
+  bool applyPollOptionUpdate(String announcementId, PollOptionUpdate update) {
+    if (!announcementMap.containsKey(announcementId)) return false;
+    final all = update.allOptions;
+    final added = update.addedOption;
+    if (all != null && all.isNotEmpty) {
+      replacePollOptions(announcementId, all);
+      return true;
+    }
+    if (added != null) {
+      updatePollOption(announcementId, added);
+      return true;
+    }
+    return false;
   }
 
   void updateEventRsvpStatus(String eventId, RsvpStatus status) {
@@ -424,11 +499,19 @@ class AnnouncementController extends GetxController {
         final post = announcementMap[id];
         if (post?.event?.id != eventId) continue;
 
-        final updatedEvent = post!.event!.copyWith(
+        // Count the user once: re-sending "going" must not add them again.
+        final bool newlyGoing =
+            status == RsvpStatus.going &&
+            post!.event!.myRsvpStatus != RsvpStatus.going;
+        final noLongerGoing =
+            status != RsvpStatus.going &&
+            post!.event!.myRsvpStatus == RsvpStatus.going;
+        final going = post!.event!.goingCount;
+        final updatedEvent = post.event!.copyWith(
           myRsvpStatus: status,
-          goingCount: status == RsvpStatus.going
-              ? post.event!.goingCount + 1
-              : post.event!.goingCount,
+          goingCount: newlyGoing
+              ? going + 1
+              : (noLongerGoing && going > 0 ? going - 1 : going),
         );
 
         announcementMap[id] = post.copyWith(event: updatedEvent);

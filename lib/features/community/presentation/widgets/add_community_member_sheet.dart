@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/core/utils/validators.dart';
@@ -6,20 +7,14 @@ import 'package:loci/shared/widgets/custom_button.dart';
 import 'package:loci/shared/widgets/custom_text_field.dart';
 
 class AddCommunityMemberPayload {
-  const AddCommunityMemberPayload({
-    required this.email,
-    this.note,
-  });
+  const AddCommunityMemberPayload({required this.email, this.note});
 
   final String email;
   final String? note;
 }
 
 class AddCommunityMemberSheet extends StatefulWidget {
-  const AddCommunityMemberSheet({
-    super.key,
-    required this.onSubmit,
-  });
+  const AddCommunityMemberSheet({super.key, required this.onSubmit});
 
   final Future<bool> Function(AddCommunityMemberPayload payload) onSubmit;
 
@@ -47,7 +42,7 @@ class _AddCommunityMemberSheetState extends State<AddCommunityMemberSheet> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _noteController = TextEditingController();
-  bool _submitting = false;
+  final _submitting = false.obs;
 
   @override
   void dispose() {
@@ -57,21 +52,18 @@ class _AddCommunityMemberSheetState extends State<AddCommunityMemberSheet> {
   }
 
   Future<void> _submit() async {
-    if (_submitting) return;
+    if (_submitting.value) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final email = _emailController.text.trim();
     final note = _noteController.text.trim();
 
-    setState(() => _submitting = true);
+    _submitting.value = true;
     final ok = await widget.onSubmit(
-      AddCommunityMemberPayload(
-        email: email,
-        note: note.isEmpty ? null : note,
-      ),
+      AddCommunityMemberPayload(email: email, note: note.isEmpty ? null : note),
     );
     if (!mounted) return;
-    setState(() => _submitting = false);
+    _submitting.value = false;
     if (ok) Navigator.of(context).pop();
   }
 
@@ -79,7 +71,7 @@ class _AddCommunityMemberSheetState extends State<AddCommunityMemberSheet> {
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
 
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       child: Form(
         key: _formKey,
@@ -136,25 +128,27 @@ class _AddCommunityMemberSheetState extends State<AddCommunityMemberSheet> {
               hintTextColor: colors.onSurfaceVariant,
             ),
             const SizedBox(height: 20),
-            CustomButton(
-              height: 48,
-              onPressed: _submitting ? null : _submit,
-              child: _submitting
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.onPrimary,
+            Obx(
+              () => CustomButton(
+                height: 48,
+                onPressed: _submitting.value ? null : _submit,
+                child: _submitting.value
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.onPrimary,
+                        ),
+                      )
+                    : Text(
+                        'Add member',
+                        style: AppTextStyle.textMd(
+                          weight: FontWeight.w600,
+                          color: colors.onPrimary,
+                        ),
                       ),
-                    )
-                  : Text(
-                      'Add member',
-                      style: AppTextStyle.textMd(
-                        weight: FontWeight.w600,
-                        color: colors.onPrimary,
-                      ),
-                    ),
+              ),
             ),
           ],
         ),

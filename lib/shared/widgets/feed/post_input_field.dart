@@ -5,7 +5,9 @@ import 'package:loci/core/enums/question_type.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 
 class PostInputField extends StatefulWidget {
-  final Future<void> Function(String text, String category, QuestionType type)?
+  /// Returns true when the post was created; on false the text is kept so
+  /// the user can retry.
+  final Future<bool> Function(String text, String category, QuestionType type)?
   onSubmit;
   final List<String> categories;
   final String initialCategory;
@@ -99,11 +101,14 @@ class _PostInputFieldState extends State<PostInputField>
     if (text.isEmpty || _isSubmitting.value || text.length > _maxChars) return;
     _isSubmitting.value = true;
     try {
-      await widget.onSubmit?.call(
-        text,
-        _selectedCategory.value,
-        _selectedType.value,
-      );
+      final posted =
+          await widget.onSubmit?.call(
+            text,
+            _selectedCategory.value,
+            _selectedType.value,
+          ) ??
+          false;
+      if (!posted || !mounted) return;
       _controller.clear();
       _focusNode.unfocus();
       _expandAnim.reverse().then((_) {

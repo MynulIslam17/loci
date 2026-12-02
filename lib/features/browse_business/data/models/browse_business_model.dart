@@ -24,6 +24,13 @@ class BrowseBusinessModel {
 
   final OwnerModel? owner;
 
+  /// Google place id for a mention-search result that isn't on Loci yet
+  /// ([id] is empty then). Null for businesses registered on Loci.
+  final String? placeId;
+
+  /// False for a Google place that isn't on Loci yet.
+  final bool isRegistered;
+
   BrowseBusinessModel({
     required this.id,
     required this.name,
@@ -41,7 +48,37 @@ class BrowseBusinessModel {
     required this.updatedAt,
     this.isSaved = false,
     this.owner,
+    this.placeId,
+    this.isRegistered = true,
   });
+
+  /// One result of `GET /businesses/mention-search`: a Loci business
+  /// (`businessId`) or a Google place not on Loci yet (`placeId`).
+  factory BrowseBusinessModel.fromMentionSearch(Map<String, dynamic> json) {
+    String str(Object? v) => v is String ? v : '';
+    final businessId = str(json['businessId']);
+    final placeId = str(json['placeId']);
+    return BrowseBusinessModel(
+      id: businessId,
+      name: str(json['name']),
+      category: str(json['category']),
+      description: '',
+      location: str(json['location']),
+      phone: '',
+      website: '',
+      logo: str(json['logo']),
+      photos: const [],
+      rating: 0,
+      reviewCount: 0,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+      placeId: placeId.isEmpty ? null : placeId,
+      isRegistered: json['isRegistered'] is bool
+          ? json['isRegistered'] as bool
+          : businessId.isNotEmpty,
+    );
+  }
 
   factory BrowseBusinessModel.fromJson(Map<String, dynamic> json) {
     return BrowseBusinessModel(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
+import 'package:loci/features/community/data/community_api_exception.dart';
+import 'package:loci/features/community/presentation/pages/place_profile_screen.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/core/enums/category_enum.dart';
@@ -137,9 +139,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _onMentionSubmit(
     String postId,
-    String text,
-    String image,
+    BrowseBusinessModel business,
   ) async {
+    final text = business.name;
+    final image = business.logo;
     // Keep the user on this post after submit (keyboard close + list rebuild
     // must not reset the home scroll to the top).
     final sc = questionListController.scrollController;
@@ -151,6 +154,10 @@ class _HomeScreenState extends State<HomeScreen> {
       questionId: postId,
       text: text,
       imageUrl: image.isNotEmpty ? image : null,
+      businessId: business.isRegistered && business.id.isNotEmpty
+          ? business.id
+          : null,
+      placeId: business.isRegistered ? null : business.placeId,
     );
 
     if (!mounted) return;
@@ -160,7 +167,14 @@ class _HomeScreenState extends State<HomeScreen> {
       questionListController.appendPollOption(postId, newOption);
     } else if (_addPollOptionCtrl.errorMessage.value != null) {
       final message = _addPollOptionCtrl.errorMessage.value!;
-      if (!message.toLowerCase().contains('already')) {
+      final duplicate =
+          _addPollOptionCtrl.errorCode.value ==
+              CommunityErrorCode.duplicatePollOption ||
+          message.toLowerCase().contains('already');
+      if (duplicate) {
+        SnackbarService.info('${business.name} is already in this poll.');
+        questionListController.fetchQuestions(isRefresh: true);
+      } else {
         SnackbarService.error(message);
       }
     } else {
@@ -197,6 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
       viewModel,
       currentUserId: _authController.userModel?.id,
       onVote: (optionId) => _onVote(viewModel.postId, optionId),
+      onOpenBusiness: PollOptionNavigation.open,
     );
   }
 
@@ -356,6 +371,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             "Something went wrong",
                       );
                     }
+                    return success;
                   },
                 ),
               ),
@@ -366,7 +382,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (controller.showInitialShimmer) {
                   return const HomeShimmer();
                 }
-                if (controller.questions.isEmpty && ConnectivityService.isCurrentOffline) {
+                if (controller.questions.isEmpty &&
+                    ConnectivityService.isCurrentOffline) {
                   return ErrorStateWidget.noInternet(
                     onRetry: () => controller.fetchQuestions(isRefresh: true),
                   );
@@ -426,6 +443,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       onClickPoll: (_) => _showAllPolls(viewModel),
                       onMentionChanged: _onMentionChanged,
                       onMentionSubmit: _onMentionSubmit,
+                      mentionIncludePlaces: true,
                       onMentionBusinessSelected: _onMentionBusinessSelected,
                       onMentionFocusChanged: _onMentionFocusChanged,
                       mentionSuggestions: isActive

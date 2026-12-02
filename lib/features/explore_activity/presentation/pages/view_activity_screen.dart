@@ -24,7 +24,10 @@ class _ViewActivityScreenState extends State<ViewActivityScreen> {
   @override
   void initState() {
     super.initState();
-    _controller = Get.find<ViewActivityController>();
+    // Each view screen keeps its own activity type and title. A shared
+    // instance was overwritten when a raffle task opened its event or route,
+    // so back on the raffle, refresh and retry ran for the wrong activity.
+    _controller = ViewActivityController();
     _controller.parseRouteArguments();
     _controller.prepareForLoad();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -56,9 +59,7 @@ class _ViewActivityScreenState extends State<ViewActivityScreen> {
           isEmpty: _controller.isEmpty,
           emptyMessage: _controller.emptyMessage,
           onRefresh: _controller.refreshCurrentActivity,
-          builder: (context) => ViewActivityDetailContent(
-            activityType: type,
-          ),
+          builder: (context) => ViewActivityDetailContent(activityType: type),
         );
       }),
     );

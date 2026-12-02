@@ -33,7 +33,11 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
     final args = Get.arguments as Map<String, dynamic>?;
     communityId = args?['communityId']?.toString() ?? '';
     if (communityId.isNotEmpty) {
-      memberController.init(communityId: communityId);
+      // init() resets observed state: start it after the first frame, not
+      // while this page is being built.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) memberController.init(communityId: communityId);
+      });
     }
     _scrollController.addListener(_onScroll);
   }
@@ -62,7 +66,8 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
         );
         if (!ok && mounted) {
           SnackbarService.error(
-            memberController.errorMessage.value ?? 'Failed to add member',
+            memberController.actionErrorMessage.value ?? 'Failed to add member',
+            title: "Couldn't add member",
           );
         } else if (ok) {
           SnackbarService.success(
@@ -79,8 +84,8 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
     if (!mounted) return;
     if (saved) {
       SnackbarService.success('Member list saved');
-    } else if (memberController.errorMessage.value != null) {
-      SnackbarService.error(memberController.errorMessage.value!);
+    } else if (memberController.actionErrorMessage.value != null) {
+      SnackbarService.error(memberController.actionErrorMessage.value!);
     }
   }
 
@@ -144,6 +149,7 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
               SliverToBoxAdapter(
                 child: MemberListHeader(
                   count: memberController.totalCount.value,
+                  matchCount: memberController.searchMatchCount,
                   isLoading:
                       memberController.isInitialLoading &&
                       memberController.totalCount.value == 0,
@@ -151,14 +157,26 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
                   onExport: communityId.isEmpty ? null : _onExport,
                 ),
               ),
-              if (memberController.showInitialShimmer &&
-                  memberController.members.isEmpty)
-                const MemberListShimmer()
+              if ((memberController.showInitialShimmer &&
+                      memberController.members.isEmpty) ||
+                  memberController.isSearching.value)
+                const MemberListShimmer(count: 3)
               else if (memberController.members.isEmpty)
                 SliverFillRemaining(
+                  hasScrollBody: false,
                   child: EmptyState(
                     icon: Icons.group_off,
-                    title: 'No members yet',
+                    title: memberController.errorMessage.value != null
+                        ? 'Couldn’t load members'
+                        : memberController.searchTerm.isEmpty
+                        ? 'No members yet'
+                        : 'No matching members',
+                    action: memberController.errorMessage.value == null
+                        ? null
+                        : TextButton(
+                            onPressed: memberController.refreshMembers,
+                            child: const Text('Try again'),
+                          ),
                   ),
                 )
               else
@@ -181,7 +199,7 @@ class _CommunityMemberScreenState extends State<CommunityMemberScreen> {
                             SnackbarService.success('Member removed');
                           } else {
                             SnackbarService.error(
-                              memberController.errorMessage.value ??
+                              memberController.actionErrorMessage.value ??
                                   'Failed to remove member',
                             );
                           }

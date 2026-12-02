@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:loci/core/utils/dialog_helper.dart';
 import 'package:loci/shared/widgets/custom_image_container.dart';
 
 import 'package:loci/core/constants/app_text_style.dart';
@@ -12,6 +13,9 @@ class UserPostHeader extends StatelessWidget {
   final bool isModerator;
   final String? imageCacheKey;
 
+  /// Shows a "Delete post" menu (with a confirm step) when set.
+  final VoidCallback? onDelete;
+
   const UserPostHeader({
     super.key,
     required this.fullName,
@@ -20,6 +24,7 @@ class UserPostHeader extends StatelessWidget {
     required this.imagePath,
     this.isModerator = false,
     this.imageCacheKey,
+    this.onDelete,
   });
 
   @override
@@ -69,7 +74,9 @@ class UserPostHeader extends StatelessWidget {
                         category,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.textXs(color: AppColors.primaryG500),
+                        style: AppTextStyle.textXs(
+                          color: AppColors.primaryG500,
+                        ),
                       ),
                     ),
                   ],
@@ -83,6 +90,32 @@ class UserPostHeader extends StatelessWidget {
             ],
           ),
         ),
+        if (onDelete != null)
+          PopupMenuButton<String>(
+            tooltip: 'Post options',
+            padding: EdgeInsets.zero,
+            icon: Icon(Icons.more_horiz, color: theme.onSurfaceVariant),
+            onSelected: (_) => showDeleteDialog(
+              context: context,
+              title: 'Delete post',
+              message:
+                  'Delete this post for everyone in the community? '
+                  'Its comments and votes are deleted too.',
+              onDelete: onDelete!,
+            ),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                    SizedBox(width: 8),
+                    Text('Delete post'),
+                  ],
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }

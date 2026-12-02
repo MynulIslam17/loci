@@ -47,6 +47,8 @@ class CommunityScreenTabContent extends StatelessWidget {
             onPollTap: (id) => screen.openPollSheet(context, id),
             onLikeTap: screen.toggleLike,
             onMentionSubmit: screen.submitMentionOption,
+            canDelete: screen.canDeletePost,
+            onDelete: screen.deletePost,
           ),
         ),
         _searchableTab(
@@ -56,6 +58,8 @@ class CommunityScreenTabContent extends StatelessWidget {
           shimmer: const CommunityOffersListShimmer(),
           child: OffersTab(
             onCommentTap: (id) => screen.openComments(context, id),
+            canDelete: screen.canDeletePost,
+            onDelete: screen.deletePost,
             onLikeTap: screen.toggleLike,
           ),
         ),
@@ -67,6 +71,8 @@ class CommunityScreenTabContent extends StatelessWidget {
           child: NoticesTab(
             onCommentTap: (id) => screen.openComments(context, id),
             onLikeTap: screen.toggleLike,
+            canDelete: screen.canDeletePost,
+            onDelete: screen.deletePost,
           ),
         ),
         _searchableTab(
@@ -78,6 +84,9 @@ class CommunityScreenTabContent extends StatelessWidget {
             onCommentTap: (id) => screen.openComments(context, id),
             onLikeTap: screen.toggleLike,
             onRsvp: screen.submitRsvp,
+            onCancelRsvp: screen.cancelRsvp,
+            canDelete: screen.canDeletePost,
+            onDelete: screen.deletePost,
           ),
         ),
       ],
@@ -101,8 +110,7 @@ class CommunityScreenTabContent extends StatelessWidget {
           controller: searchController,
           hintText: hint,
           onChanged: (value) => screen.onSearchChanged(tabController, value),
-          onClear: () =>
-              screen.clearSearch(tabController, searchController),
+          onClear: () => screen.clearSearch(tabController, searchController),
         ),
       ),
       builder: () => child,

@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:loci/core/enums/acitivty_ref_type.dart';
-import 'package:loci/core/enums/announcement_type.dart';
-import 'package:loci/core/enums/question_type.dart';
+import 'package:loci/features/browse_business/data/models/browse_business_model.dart';
 import 'package:loci/features/browse_business/data/models/browse_business_response_model.dart';
+import 'package:loci/features/community/data/models/community_preview.dart';
 import 'package:loci/features/community/data/models/activity_model.dart';
 import 'package:loci/features/community/data/models/activity_search_response.dart';
 import 'package:loci/features/community/data/models/announcement_model.dart';
@@ -24,8 +24,13 @@ class CommunityService {
   Future<CommunityResponseModel> getCommunities({
     required int page,
     required int limit,
+    String? search,
   }) async {
-    final body = await _repository.getCommunities(page: page, limit: limit);
+    final body = await _repository.getCommunities(
+      page: page,
+      limit: limit,
+      search: search,
+    );
     return CommunityResponseModel.fromJson(body);
   }
 
@@ -39,7 +44,9 @@ class CommunityService {
   Future<String> getCommunityQr(String communityId) async {
     final body = await _repository.getCommunityQr(communityId);
     final data = body['data'];
-    final qr = (data is Map<String, dynamic>) ? data['qrCode']?.toString() : null;
+    final qr = (data is Map<String, dynamic>)
+        ? data['qrCode']?.toString()
+        : null;
     if (qr == null || qr.isEmpty) {
       throw Exception('Community QR not available');
     }
@@ -112,6 +119,9 @@ class CommunityService {
     );
   }
 
+  /// Adds an option to a poll. Returns only option data (never a whole post),
+  /// so the caller can merge it into the post it already shows without losing
+  /// the author, text, like state or the other options.
   /// Activities this business can share in its community.
   Future<ActivitySearchResponse> getBusinessActivities({
     required String businessId,
@@ -145,13 +155,14 @@ class CommunityService {
   }
 
   /// The server filters by `businessId`; this guard also drops any item that
-  /// names a different owner (`organizerBusiness` on events/routes,
-  /// `sponsor` on raffles). Items without an owner field are kept.
+  /// names a different owner. All three types now return `business`; the
+  /// older `organizerBusiness` (events/routes) and `sponsor` (raffles) are
+  /// still read as fallbacks. Items without an owner field are kept.
   static bool _belongsTo(Map<String, dynamic> item, String businessId) {
     for (final key in const [
+      'business',
       'organizerBusiness',
       'sponsor',
-      'business',
       'businessId',
     ]) {
       final owner = item[key];
@@ -161,41 +172,21 @@ class CommunityService {
     return true;
   }
 
-  Future<AnnouncementModel?> addPollOption({
+  Future<PollOptionUpdate?> addPollOption({
     required String announcementId,
     required String text,
     String? imageUrl,
+    String? businessId,
+    String? placeId,
   }) async {
     final body = await _repository.addPollOption(
       announcementId: announcementId,
       text: text,
       imageUrl: imageUrl,
+      businessId: businessId,
+      placeId: placeId,
     );
-    final data = body['data'];
-    if (data is! Map<String, dynamic>) return null;
-
-    // Shape 1: full updated announcement
-    if (data['pollOptions'] != null || data['options'] != null) {
-      return AnnouncementModel.fromJson(data);
-    }
-
-    // Shape 2: single option object
-    if (data['text'] != null || data['question'] != null || data['optionId'] != null || data['_id'] != null) {
-      final opt = PollOption.fromJson(data);
-      return AnnouncementModel(
-        id: announcementId,
-        announcementType: AnnouncementType.question,
-        qType: QuestionType.poll,
-        communityId: '',
-        createdAt: '',
-        updatedAt: '',
-        details: '',
-        isLiked: false,
-        pollOptions: [opt],
-      );
-    }
-
-    return null;
+    return PollOptionUpdate.fromResponseData(body['data']);
   }
 
   Future<CommunityMemberResponseModel> getCommunityMembers({
@@ -224,6 +215,12 @@ class CommunityService {
       email: email,
       note: note,
     );
+    final data = body['data'];
+    // No Loci account yet: the backend emailed an invitation instead.
+    if (data is Map && data['delivery'] == 'email') {
+      return "Invitation emailed — they'll see it after signing up with "
+          'this email.';
+    }
     return body['message'] as String? ?? 'Invitation sent';
   }
 
@@ -252,9 +249,83 @@ class CommunityService {
     return body['message']?.toString() ?? 'Vote submitted successfully';
   }
 
-  Future<BrowseBusinessResponseModel> searchBusinesses(String query, {int page = 1, int limit = 10}) async {
-    final body = await _repository.searchBusinesses(query, page: page, limit: limit);
+  /// Poll mention search: Loci businesses first, then Google places.
+  Future<List<BrowseBusinessModel>> mentionSearch(
+    String query, {
+    int limit = 20,
+    String? location,
+  }) async {
+    final body = await _repository.mentionSearch(
+      query,
+      limit: limit,
+      location: location,
+    );
+    final data = body['data'];
+    final list = data is List
+        ? data
+        : (data is Map ? (data['results'] ?? data['data']) : null);
+    if (list is! List) return const [];
+    return [
+      for (final item in list)
+        if (item is Map<String, dynamic>)
+          BrowseBusinessModel.fromMentionSearch(item),
+    ].where((b) => b.name.isNotEmpty && !looksLikeAddress(b)).toList();
+  }
+
+  static final _plusCode = RegExp(
+    r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{0,3}\b',
+    caseSensitive: false,
+  );
+
+  /// Google sometimes returns a road, block or bare address instead of a
+  /// business (e.g. name "C, Block, 7 N - S Rd", address "C, Block, 7 N - S
+  /// Rd, Dhaka"). Only Google results are checked; Loci businesses always
+  /// stay. The real fix is backend-side type filtering.
+  static bool looksLikeAddress(BrowseBusinessModel b) {
+    if (b.isRegistered) return false;
+    String norm(String s) =>
+        s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final name = norm(b.name);
+    if (name.isEmpty || !RegExp(r'[a-z]').hasMatch(name)) return true;
+    if (_plusCode.hasMatch(b.name.trim())) return true;
+    final address = norm(b.location);
+    // The "name" is just the start of its own address.
+    return address.isNotEmpty && name.length >= 4 && address.startsWith(name);
+  }
+
+  Future<BrowseBusinessResponseModel> searchBusinesses(
+    String query, {
+    int page = 1,
+    int limit = 10,
+  }) async {
+    final body = await _repository.searchBusinesses(
+      query,
+      page: page,
+      limit: limit,
+    );
     return BrowseBusinessResponseModel.fromJson(body);
+  }
+
+  Future<void> deleteAnnouncement(String announcementId) =>
+      _repository.deleteAnnouncement(announcementId);
+
+  Future<void> deleteComment(String announcementId, String commentId) =>
+      _repository.deleteComment(announcementId, commentId);
+
+  Future<void> deletePollOption(String announcementId, String optionId) =>
+      _repository.deletePollOption(announcementId, optionId);
+
+  Future<void> leaveCommunity(String communityId) =>
+      _repository.leaveCommunity(communityId);
+
+  Future<void> cancelRsvp(String eventId) => _repository.cancelRsvp(eventId);
+
+  Future<CommunityPreview> getCommunityPreview(String communityId) async {
+    final body = await _repository.getCommunityPreview(communityId);
+    final data = body['data'];
+    return CommunityPreview.fromJson(
+      data is Map<String, dynamic> ? data : const {},
+    );
   }
 
   Future<CommentResponse> getAnnouncementComments({
@@ -270,7 +341,10 @@ class CommunityService {
     return CommentResponse.fromJson(body);
   }
 
-  Future<CommentModel> postAnnouncementComment({
+  /// Posts a comment. The request throwing is the only failure; a saved
+  /// comment whose response body can't be read returns null, so the caller
+  /// still treats it as posted instead of inviting a duplicate.
+  Future<CommentModel?> postAnnouncementComment({
     required String postId,
     required String content,
   }) async {
@@ -278,6 +352,40 @@ class CommunityService {
       postId: postId,
       content: content,
     );
-    return CommentModel.fromJson(body['data'] as Map<String, dynamic>);
+    return CommentModel.tryParse(body['data']);
+  }
+}
+
+/// What `POST /community-announcements/:id/poll-options` told us.
+///
+/// The endpoint has been seen to answer either with the updated announcement
+/// (all options) or with just the new option.
+class PollOptionUpdate {
+  const PollOptionUpdate._({this.allOptions, this.addedOption});
+
+  /// Every option of the poll, when the response carried the whole post.
+  final List<PollOption>? allOptions;
+
+  /// The single option that was created, when that is all the response had.
+  final PollOption? addedOption;
+
+  static PollOptionUpdate? fromResponseData(Object? data) {
+    if (data is! Map<String, dynamic>) return null;
+
+    // Shape 1: the updated announcement.
+    if (data['pollOptions'] is List || data['options'] is List) {
+      final options = AnnouncementModel.fromJson(data).pollOptions ?? const [];
+      if (options.isEmpty) return null;
+      return PollOptionUpdate._(allOptions: options);
+    }
+
+    // Shape 2: the single new option.
+    if (data['text'] != null ||
+        data['question'] != null ||
+        data['optionId'] != null ||
+        data['_id'] != null) {
+      return PollOptionUpdate._(addedOption: PollOption.fromJson(data));
+    }
+    return null;
   }
 }

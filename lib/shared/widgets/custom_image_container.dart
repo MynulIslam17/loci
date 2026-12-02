@@ -22,6 +22,10 @@ class CustomCachedImage extends StatelessWidget {
   /// Used when no [fallbackAsset] is given. Reads as "no image" rather than
   /// an error.
   final IconData? fallbackIcon;
+
+  /// Widget shown when there is no image or loading fails. Takes precedence
+  /// over [fallbackAsset] and [fallbackIcon] (e.g. an initials avatar).
+  final Widget? fallback;
   final String? cacheKey;
 
   const CustomCachedImage({
@@ -36,6 +40,7 @@ class CustomCachedImage extends StatelessWidget {
     this.customBorderRadius,
     this.fallbackAsset,
     this.fallbackIcon,
+    this.fallback,
     this.cacheKey,
   });
 
@@ -99,6 +104,10 @@ class CustomCachedImage extends StatelessWidget {
   /// broken-image box. The fallback asset itself degrades to the box if
   /// missing.
   Widget _buildFallback() {
+    final custom = fallback;
+    if (custom != null) {
+      return SizedBox(height: height, width: width, child: custom);
+    }
     final fb = fallbackAsset;
     if (fb != null && fb.isNotEmpty) {
       return Image.asset(

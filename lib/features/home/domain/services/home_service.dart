@@ -55,11 +55,15 @@ class HomeService {
     required String questionId,
     required String text,
     String? imageUrl,
+    String? businessId,
+    String? placeId,
   }) async {
     final body = await _repository.addPollOption(
       questionId: questionId,
       text: text,
       imageUrl: imageUrl,
+      businessId: businessId,
+      placeId: placeId,
     );
     final data = body['data'];
     if (data is! Map<String, dynamic>) return null;

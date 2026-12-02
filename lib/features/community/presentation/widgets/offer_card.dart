@@ -19,6 +19,9 @@ class CommunityOfferCard extends StatelessWidget {
   final VoidCallback? onDownloadTap;
   final VoidCallback? onLikeTap;
   final VoidCallback? onCommentTap;
+
+  /// Author / community owner only; null hides the menu.
+  final VoidCallback? onDelete;
   final bool isDownloading;
 
   const CommunityOfferCard({
@@ -35,6 +38,7 @@ class CommunityOfferCard extends StatelessWidget {
     this.onDownloadTap,
     this.onLikeTap,
     this.onCommentTap,
+    this.onDelete,
     this.isDownloading = false,
   });
 
@@ -50,6 +54,7 @@ class CommunityOfferCard extends StatelessWidget {
             category: '',
             imagePath: profileImage,
             isModerator: isModerator,
+            onDelete: onDelete,
           ),
           const SizedBox(height: 12),
           ExpandableText(text: description, trimLines: 2),
@@ -65,33 +70,40 @@ class CommunityOfferCard extends StatelessWidget {
                   ),
                   if (onDownloadTap != null)
                     Positioned(
-                      right: 10,
-                      bottom: 10,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: isDownloading ? null : onDownloadTap,
-                          borderRadius: BorderRadius.circular(30),
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.5),
-                              shape: BoxShape.circle,
-                            ),
-                            child: isDownloading
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                      right: 8,
+                      bottom: 8,
+                      child: Semantics(
+                        button: true,
+                        label: 'Save offer image',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: isDownloading ? null : onDownloadTap,
+                            borderRadius: BorderRadius.circular(30),
+                            // 44pt minimum touch target.
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.5),
+                                shape: BoxShape.circle,
+                              ),
+                              child: isDownloading
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.download_rounded,
+                                      size: 20,
                                       color: Colors.white,
                                     ),
-                                  )
-                                : const Icon(
-                                    Icons.download_rounded,
-                                    size: 20,
-                                    color: Colors.white,
-                                  ),
+                            ),
                           ),
                         ),
                       ),

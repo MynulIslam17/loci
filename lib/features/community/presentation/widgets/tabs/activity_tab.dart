@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/utils/dialog_helper.dart';
 import 'package:loci/core/enums/announcement_type.dart';
 import 'package:loci/core/enums/acitivty_ref_type.dart';
 import 'package:loci/core/utils/time_parser.dart';
@@ -18,12 +19,22 @@ class ActivityTab extends StatefulWidget {
     super.key,
     required this.onCommentTap,
     required this.onLikeTap,
+    this.canDelete,
+    this.onDelete,
     required this.onRsvp,
+    this.onCancelRsvp,
   });
 
   final void Function(String postId) onCommentTap;
   final void Function(String postId) onLikeTap;
   final void Function(String eventId, RSVPController rsvpController) onRsvp;
+
+  /// Tapping "Going" offers to cancel the RSVP.
+  final Future<void> Function(String eventId)? onCancelRsvp;
+
+  /// Whether the viewer may delete a post (author or community owner).
+  final bool Function(AnnouncementModel post)? canDelete;
+  final void Function(String postId)? onDelete;
 
   @override
   State<ActivityTab> createState() => _ActivityTabState();
@@ -52,25 +63,28 @@ class _ActivityTabState extends State<ActivityTab>
         itemCount: announcements.length,
         itemBuilder: (context, index) {
           final activity = announcements[index];
-              final author = AnnouncementAuthorDisplay.from(
-                activity,
-                communityOwnerUserId: ctrl.communityOwnerUserId.value,
-              );
-              return CommunityActivityCard(
-                profileImage: author.avatarUrl,
-                displayName: author.displayName,
-                isModerator: author.isModerator,
-                description: activity.details,
-                likes: (activity.likeCount ?? 0).toString(),
-                comments: (activity.commentCount ?? 0).toString(),
-                isLiked: activity.isLiked,
-                activityContent: _buildActivityContent(activity),
-                onLikeTap: () => widget.onLikeTap(activity.id),
-                onCommentTap: () => widget.onCommentTap(activity.id),
-                dateTime: formatDateTime(activity.createdAt),
-              );
-            },
+          final author = AnnouncementAuthorDisplay.from(
+            activity,
+            communityOwnerUserId: ctrl.communityOwnerUserId.value,
           );
+          return CommunityActivityCard(
+            profileImage: author.avatarUrl,
+            displayName: author.displayName,
+            isModerator: author.isModerator,
+            description: activity.details,
+            likes: (activity.likeCount ?? 0).toString(),
+            comments: (activity.commentCount ?? 0).toString(),
+            isLiked: activity.isLiked,
+            activityContent: _buildActivityContent(activity),
+            onLikeTap: () => widget.onLikeTap(activity.id),
+            onDelete: (widget.canDelete?.call(activity) ?? false)
+                ? () => widget.onDelete?.call(activity.id)
+                : null,
+            onCommentTap: () => widget.onCommentTap(activity.id),
+            dateTime: formatDateTime(activity.createdAt),
+          );
+        },
+      );
     });
   }
 
@@ -86,7 +100,8 @@ class _ActivityTabState extends State<ActivityTab>
           imageUrl: event.coverImage,
           title: event.title,
           description: event.description,
-          date: event.date,
+          date: event.dateLabel,
+          rawDate: event.date,
           location: event.location,
           attendance: "${event.goingCount}/${event.maxAttendees}",
           organizer: event.organizerName,
@@ -95,6 +110,16 @@ class _ActivityTabState extends State<ActivityTab>
             arguments: {'eventId': event.id, "eventTitle": event.title},
           ),
           onRSVP: () => widget.onRsvp(event.id, rsvpController),
+          onCancelRsvp: widget.onCancelRsvp == null
+              ? null
+              : () => showDeleteDialog(
+                  context: context,
+                  title: 'Cancel RSVP',
+                  message: "You won't be on the guest list for ${event.title}.",
+                  confirmLabel: 'Cancel RSVP',
+                  cancelLabel: 'Keep',
+                  onDelete: () => widget.onCancelRsvp!(event.id),
+                ),
           isLoading:
               rsvpController.isLoading &&
               rsvpController.loadingEventId == event.id,

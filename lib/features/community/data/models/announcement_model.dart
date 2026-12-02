@@ -91,15 +91,18 @@ class AnnouncementModel {
 
   factory AnnouncementModel.fromJson(Map<String, dynamic> json) {
     final type = AnnouncementType.fromString(json['type']);
-    final rawQType = (json['qtype'] ??
-        json['qType'] ??
-        json['q_type'] ??
-        (json['type'] == 'poll' ? 'poll' : null)) as String?;
+    final rawQType =
+        (json['qtype'] ??
+                json['qType'] ??
+                json['q_type'] ??
+                (json['type'] == 'poll' ? 'poll' : null))
+            as String?;
     final optionsRaw = json['options'] ?? json['pollOptions'];
     final hasPollOptions = optionsRaw is List && optionsRaw.isNotEmpty;
     // Some API payloads omit qtype on poll posts that already have options —
     // without this, the mention field / poll UX never appears (unlike home).
-    final qType = QuestionType.fromString(rawQType) == QuestionType.poll ||
+    final qType =
+        QuestionType.fromString(rawQType) == QuestionType.poll ||
             (type == AnnouncementType.question &&
                 hasPollOptions &&
                 (rawQType == null || rawQType.toString().isEmpty))
@@ -135,17 +138,16 @@ class AnnouncementModel {
       commentCount: json['commentCount'],
       pollQuestion: type == AnnouncementType.question
           ? (json['pollQuestion'] ??
-                  json['content'] ??
-                  json['question'] ??
-                  json['details'])
-              as String?
+                    json['content'] ??
+                    json['question'] ??
+                    json['details'])
+                as String?
           : null,
       pollOptions: optionsRaw != null
           ? (optionsRaw as List<dynamic>)
                 .map(
-                  (e) => PollOption.fromJson(
-                    e is Map<String, dynamic> ? e : {},
-                  ),
+                  (e) =>
+                      PollOption.fromJson(e is Map<String, dynamic> ? e : {}),
                 )
                 .toList()
           : null,
@@ -278,6 +280,15 @@ class PollOption {
   final double percentage;
   final List<Voter> voters;
 
+  /// Loci business this option names (opens its profile).
+  final String? businessId;
+
+  /// Google place this option names when it isn't on Loci yet.
+  final String? placeId;
+
+  /// User who added the option (may delete it while nobody else voted).
+  final String? addedBy;
+
   PollOption({
     required this.id,
     required this.text,
@@ -285,12 +296,25 @@ class PollOption {
     required this.voteCount,
     this.percentage = 0,
     this.voters = const [],
+    this.businessId,
+    this.placeId,
+    this.addedBy,
   });
+
+  static String? _idOf(Object? v) {
+    final id = v is Map ? (v['_id'] ?? v['id']) : v;
+    return id is String && id.isNotEmpty ? id : null;
+  }
 
   factory PollOption.fromJson(Map<String, dynamic> json) {
     return PollOption(
-      id: json['optionId']?.toString() ?? json['_id']?.toString() ?? json['id']?.toString() ?? '',
-      text: (json['text'] ?? json['question'] ?? json['option'] ?? '').toString(),
+      id:
+          json['optionId']?.toString() ??
+          json['_id']?.toString() ??
+          json['id']?.toString() ??
+          '',
+      text: (json['text'] ?? json['question'] ?? json['option'] ?? '')
+          .toString(),
       image: (json['image'] ?? json['imageUrl'])?.toString(),
       voteCount: (json['voteCount'] as num?)?.toInt() ?? 0,
       percentage: ((json['percentage'] as num?) ?? 0).toDouble(),
@@ -299,6 +323,9 @@ class PollOption {
               ?.map((v) => Voter.fromJson(v is Map<String, dynamic> ? v : {}))
               .toList() ??
           [],
+      businessId: _idOf(json['businessId']),
+      placeId: _idOf(json['placeId']),
+      addedBy: _idOf(json['addedBy']),
     );
   }
 
@@ -317,6 +344,9 @@ class PollOption {
       voteCount: voteCount ?? this.voteCount,
       percentage: percentage ?? this.percentage,
       voters: voters ?? this.voters,
+      businessId: businessId,
+      placeId: placeId,
+      addedBy: addedBy,
     );
   }
 }

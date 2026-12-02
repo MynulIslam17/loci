@@ -1,3 +1,4 @@
+import 'package:loci/features/community/data/community_api_exception.dart';
 import 'package:loci/core/constants/app_url.dart';
 import 'package:loci/core/network/network_caller.dart';
 
@@ -50,16 +51,24 @@ class HomeRepository {
     required String questionId,
     required String text,
     String? imageUrl,
+    String? businessId,
+    String? placeId,
   }) async {
     final res = await _network.postRequest(
       url: AppUrl.addHomePollQuestionAdd(questionId),
       body: {
         'text': text,
         if (imageUrl != null && imageUrl.isNotEmpty) 'image': imageUrl,
+        // Same contract as community poll options: one or the other.
+        if (businessId != null && businessId.isNotEmpty)
+          'businessId': businessId
+        else if (placeId != null && placeId.isNotEmpty)
+          'placeId': placeId,
       },
     );
     if (!res.isSuccess || res.body == null) {
-      throw Exception(res.errorMessage ?? 'Failed to add poll option');
+      // Keeps the backend `code` (e.g. DUPLICATE_POLL_OPTION).
+      throw CommunityApiException.from(res, 'Failed to add poll option');
     }
     return res.body!;
   }

@@ -4,6 +4,8 @@ import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/core/utils/member_parse.dart';
 import 'package:loci/features/community/presentation/controllers/my_community_controller.dart';
+import 'package:loci/core/utils/show_snackbar.dart';
+import 'package:loci/features/community/presentation/widgets/community_header_error.dart';
 import 'package:loci/features/community/presentation/widgets/community_header_action_card.dart';
 import 'package:loci/features/community/presentation/widgets/community_header_identity.dart';
 import 'package:loci/features/community/presentation/widgets/community_owner_header_shimmer.dart';
@@ -13,7 +15,9 @@ import 'package:loci/shared/widgets/custom_button.dart';
 import 'package:loci/shared/widgets/qrcode_maker.dart';
 
 class CommunityOwnerHeader extends StatelessWidget {
-  const CommunityOwnerHeader({super.key});
+  const CommunityOwnerHeader({super.key, this.appBarTitle});
+
+  final String? appBarTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -25,10 +29,21 @@ class CommunityOwnerHeader extends StatelessWidget {
         return const CommunityOwnerHeaderShimmer(showIdentity: true);
       }
 
+      if (controller.showLoadError) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: CommunityUi.sectionSpacing),
+          child: CommunityHeaderError(
+            message: controller.errorMessage.value!,
+            onRetry: controller.retry,
+          ),
+        );
+      }
+
       final community = controller.community.value;
       final communityId = community?.id ?? '';
       final communityName = community?.name ?? 'Community';
-      final memberCount = formatMembers(community?.memberCount ?? 0);
+      final rawMemberCount = community?.memberCount ?? 0;
+      final memberCount = formatMembers(rawMemberCount);
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -39,13 +54,16 @@ class CommunityOwnerHeader extends StatelessWidget {
               color: colorScheme.primary,
               backgroundColor: colorScheme.surfaceContainerHighest,
             ),
-          CommunityHeaderIdentity(community: community),
+          CommunityHeaderIdentity(
+            community: community,
+            appBarTitle: appBarTitle,
+          ),
           Row(
             children: [
               Expanded(
                 child: CommunityHeaderActionCard(
                   icon: Icons.group_outlined,
-                  label: 'Member',
+                  label: memberNoun(rawMemberCount),
                   value: memberCount,
                   onTap: communityId.isEmpty
                       ? null
@@ -61,12 +79,23 @@ class CommunityOwnerHeader extends StatelessWidget {
                   icon: Icons.qr_code_2_rounded,
                   label: 'Join QR code',
                   onTap: () {
+                    final qrCode = community?.qrCode.trim() ?? '';
+                    if (qrCode.isEmpty) {
+                      SnackbarService.error(
+                        "This community's QR code isn't available yet. "
+                        'Pull down to refresh and try again.',
+                      );
+                      return;
+                    }
                     CustomQrCode.show(
                       context,
-                      data: community?.qrCode ?? '',
+                      data: qrCode,
                       title: communityName,
                       subtitle: 'Scan this QR code to join $communityName',
                       appName: 'Loci',
+                      shareText:
+                          'Join $communityName on Loci — open the Loci app '
+                          'and scan this QR code.',
                     );
                   },
                 ),

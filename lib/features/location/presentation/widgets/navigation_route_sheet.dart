@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:loci/features/location/presentation/controllers/live_navigation_controller.dart';
+import 'package:loci/features/location/presentation/widgets/navigation_app_sheet.dart';
 
 /// Bottom panel of the live navigation screen.
 ///
@@ -158,7 +159,9 @@ class _NavigationRouteSheetState extends State<NavigationRouteSheet> {
                       loading: loading,
                       hasError: error != null,
                       canStart: controller.canStart,
-                      onStart: controller.startNavigation,
+                      // Choose Loci's map (primary) or another navigation app.
+                      onStart: () =>
+                          showNavigationAppChooser(context, controller),
                       onStop: controller.stopNavigation,
                       onRetry: controller.retry,
                     ),

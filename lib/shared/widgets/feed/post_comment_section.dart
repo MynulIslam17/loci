@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:loci/core/utils/dialog_helper.dart';
+import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/shared/widgets/custom_image_container.dart';
 import 'package:loci/shared/widgets/custom_text_field.dart';
+import 'package:loci/shared/widgets/error_state.dart';
 import 'package:loci/core/utils/time_parser.dart';
 import 'package:loci/features/community/data/models/comment_model.dart';
 import 'package:loci/features/main_nav/presentation/widgets/ios_glass_bottom_nav_bar.dart';
@@ -14,8 +20,21 @@ class PostCommentSection extends StatelessWidget {
   final bool isLoading;
   final bool paginationLoading;
   final bool isSending;
-  final Function(String)? onSendTap;
+
+  /// Sends a comment. Returning `false` (or throwing) means it wasn't posted:
+  /// the text stays in the field so the user can retry. Any other result,
+  /// including `void`, clears the field.
+  final FutureOr<Object?> Function(String)? onSendTap;
   final ScrollController scrollController;
+
+  /// Set when the comments couldn't load; shown with [onRetry] instead of
+  /// the misleading "No comments yet".
+  final String? loadErrorMessage;
+  final VoidCallback? onRetry;
+
+  /// Shows "Delete" under comments the viewer may delete.
+  final bool Function(CommentModel comment)? canDelete;
+  final void Function(CommentModel comment)? onDelete;
 
   const PostCommentSection({
     super.key,
@@ -27,7 +46,25 @@ class PostCommentSection extends StatelessWidget {
     this.onSendTap,
     required this.scrollController,
     required this.paginationLoading,
+    this.loadErrorMessage,
+    this.onRetry,
+    this.canDelete,
+    this.onDelete,
   });
+
+  Future<void> _send() async {
+    final text = controller.text.trim();
+    if (text.isEmpty) return;
+    Object? result;
+    try {
+      result = await onSendTap?.call(text);
+    } catch (_) {
+      return; // keep the text
+    }
+    if (result == false) return;
+    // Only clear if the user hasn't started typing something else meanwhile.
+    if (controller.text.trim() == text) controller.clear();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +112,15 @@ class PostCommentSection extends StatelessWidget {
             Expanded(
               child: isLoading
                   ? const Center(child: CircularProgressIndicator())
+                  : comments.isEmpty && loadErrorMessage != null
+                  ? Center(
+                      child: SingleChildScrollView(
+                        child: ErrorStateWidget(
+                          message: loadErrorMessage!,
+                          onRetry: onRetry,
+                        ),
+                      ),
+                    )
                   : comments.isEmpty
                   ? Center(
                       child: Text(
@@ -119,42 +165,50 @@ class PostCommentSection extends StatelessWidget {
                               const SizedBox(width: 10),
 
                               Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        comment.author.name,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          color: colorScheme.onSurface,
+                                child: _CommentPressable(
+                                  comment: comment,
+                                  canDelete:
+                                      onDelete != null &&
+                                      (canDelete?.call(comment) ?? false),
+                                  onDelete: () => onDelete?.call(comment),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          colorScheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          comment.author.name,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: colorScheme.onSurface,
+                                          ),
                                         ),
-                                      ),
 
-                                      const SizedBox(height: 4),
+                                        const SizedBox(height: 4),
 
-                                      Text(
-                                        comment.content,
-                                        style: TextStyle(
-                                          color: colorScheme.onSurfaceVariant,
+                                        Text(
+                                          comment.content,
+                                          style: TextStyle(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
                                         ),
-                                      ),
 
-                                      const SizedBox(height: 6),
+                                        const SizedBox(height: 6),
 
-                                      Text(
-                                        formatRelativeTime(comment.createdAt),
-                                        style: AppTextStyle.textXs(
-                                          color: colorScheme.outline,
+                                        Text(
+                                          formatRelativeTime(comment.createdAt),
+                                          style: AppTextStyle.textXs(
+                                            color: colorScheme.outline,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -190,44 +244,140 @@ class PostCommentSection extends StatelessWidget {
                   ),
                 ),
 
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
 
-                GestureDetector(
-                  onTap: isSending
-                      ? null
-                      : () {
-                          final text = controller.text.trim();
-                          if (text.isEmpty) return;
-                          onSendTap?.call(text);
-                          controller.clear();
-                        },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colorScheme.primary,
-                    ),
-                    child: isSending
-                        ? const Padding(
-                            padding: EdgeInsets.all(9),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller,
+                  builder: (context, value, _) {
+                    final canSend = !isSending && value.text.trim().isNotEmpty;
+                    return Semantics(
+                      button: true,
+                      enabled: canSend,
+                      label: 'Send comment',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: canSend ? _send : null,
+                        // 44pt tap area around the 36pt circle.
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: canSend || isSending
+                                  ? colorScheme.primary
+                                  : colorScheme.primary.withValues(alpha: 0.4),
                             ),
-                          )
-                        : const Icon(
-                            Icons.send_rounded,
-                            size: 18,
-                            color: Colors.white,
+                            child: isSending
+                                ? const Padding(
+                                    padding: EdgeInsets.all(9),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.send_rounded,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
                           ),
-                  ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Press and hold a comment (like most chat/social apps): a light haptic
+/// tick, then an action sheet with Copy and — for its author or the
+/// community owner — Delete, which still asks to confirm.
+class _CommentPressable extends StatelessWidget {
+  const _CommentPressable({
+    required this.comment,
+    required this.canDelete,
+    required this.onDelete,
+    required this.child,
+  });
+
+  final CommentModel comment;
+  final bool canDelete;
+  final VoidCallback onDelete;
+  final Widget child;
+
+  Future<void> _showActions(BuildContext context) async {
+    HapticFeedback.mediumImpact();
+    final colors = context.colorScheme;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 12, 8, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: colors.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: const Text('Copy text'),
+              onTap: () => Navigator.pop(sheet, 'copy'),
+            ),
+            if (canDelete)
+              ListTile(
+                leading: Icon(Icons.delete_outline, color: colors.error),
+                title: Text(
+                  'Delete comment',
+                  style: TextStyle(color: colors.error),
+                ),
+                onTap: () => Navigator.pop(sheet, 'delete'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    switch (action) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: comment.content));
+        SnackbarService.success('Comment copied');
+      case 'delete':
+        await showDeleteDialog(
+          context: context,
+          title: 'Delete comment?',
+          message: "This comment will be removed for everyone.",
+          onDelete: onDelete,
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      hint: canDelete ? 'Long press for options, including delete' : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: () => _showActions(context),
+        child: child,
       ),
     );
   }

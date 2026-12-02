@@ -31,6 +31,11 @@ class SearchBusinessController extends GetxController {
   Timer? _debounce;
   final currentQuery = ''.obs;
 
+  /// Community polls: typed searches also return Google places not on Loci
+  /// (`GET /businesses/mention-search`). Home keeps Loci businesses only.
+  /// The empty-query defaults are Loci businesses either way.
+  bool includePlaces = false;
+
   final status = SearchBusinessStatus.idle.obs;
   final businesses = <BrowseBusinessModel>[].obs;
   final errorMessage = RxnString();
@@ -145,6 +150,20 @@ class SearchBusinessController extends GetxController {
     errorMessage.value = null;
 
     try {
+      if (includePlaces && query.isNotEmpty) {
+        // Not paginated: one list, Loci businesses first.
+        // No `location`: sending "lat,lng" made the backend return US
+        // places for a Dhaka user (format undocumented). Without it the
+        // backend already biases to the user's area.
+        final results = await _service.mentionSearch(query);
+        if (query != currentQuery.value) return;
+        businesses.assignAll(results);
+        _meta.value = null;
+        errorMessage.value = null;
+        status.value = SearchBusinessStatus.success;
+        return;
+      }
+
       final response = await _service.searchBusinesses(
         query,
         page: page,

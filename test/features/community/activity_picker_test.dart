@@ -315,6 +315,7 @@ void main() {
           'page': 2,
           'limit': 5,
           'businessId': 'b1',
+          'status': 'published',
           'search': 'qa',
         });
       }
