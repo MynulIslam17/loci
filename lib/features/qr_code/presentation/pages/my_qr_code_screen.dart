@@ -21,7 +21,12 @@ class MyQrCodeScreen extends StatefulWidget {
 class _MyQrCodeScreenState extends State<MyQrCodeScreen> {
   final _controller = Get.find<MyQrCodeController>();
   final _scannerController = MobileScannerController(autoStart: false);
-  final _pageController = PageController();
+  // The controller is app-wide and remembers the last tab, so the pages must
+  // open on that tab too — otherwise the bar says "My QR" while the Scan page
+  // (with the camera off) is shown until the user switches tabs.
+  late final _pageController = PageController(
+    initialPage: _controller.selectedTab.index,
+  );
   Worker? _tabWorker;
 
   @override
@@ -88,10 +93,7 @@ class _MyQrCodeScreenState extends State<MyQrCodeScreen> {
                 ],
               ),
             ),
-            QrScreenTabBar(
-              selected: currentTab,
-              onSelected: _onTabSelected,
-            ),
+            QrScreenTabBar(selected: currentTab, onSelected: _onTabSelected),
           ],
         );
       }),

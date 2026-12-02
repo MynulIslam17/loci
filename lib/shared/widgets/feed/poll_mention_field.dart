@@ -31,9 +31,14 @@ class PollMentionField extends StatefulWidget {
 
   final void Function(String postId, String query)? onChanged;
   final void Function(String postId, BrowseBusinessModel business)?
-      onBusinessSelected;
-  final Future<void> Function(String postId, String text, String image)?
-      onSubmit;
+  onBusinessSelected;
+
+  /// Sends the picked business (its name, logo and Loci id or place id).
+  final Future<void> Function(String postId, BrowseBusinessModel business)?
+  onSubmit;
+
+  /// Search also lists Google places not on Loci yet (community polls).
+  final bool includePlaces;
   final void Function(String postId, bool focused)? onFocusChanged;
 
   /// Called when the user taps "Load more".
@@ -55,6 +60,7 @@ class PollMentionField extends StatefulWidget {
     this.onSubmit,
     this.onFocusChanged,
     this.onLoadMore,
+    this.includePlaces = false,
   });
 
   @override
@@ -76,7 +82,10 @@ class _PollMentionFieldState extends State<PollMentionField> {
 
   Future<void> _openBottomSheetSearch() async {
     if (_isSubmitting.value) return;
-    final business = await BusinessMentionBottomSheet.show(context);
+    final business = await BusinessMentionBottomSheet.show(
+      context,
+      includePlaces: widget.includePlaces,
+    );
     if (business != null && mounted) {
       _onBusinessTapped(business);
     }
@@ -87,7 +96,6 @@ class _PollMentionFieldState extends State<PollMentionField> {
   void _clearSelectedBusiness() {
     _mentionController.clear();
     _selectedBusiness.value = null;
-    setState(() {});
     widget.onChanged?.call(widget.postId, '');
   }
 
@@ -97,7 +105,6 @@ class _PollMentionFieldState extends State<PollMentionField> {
       selection: TextSelection.collapsed(offset: business.name.length),
     );
     _selectedBusiness.value = business;
-    setState(() {});
     widget.onBusinessSelected?.call(widget.postId, business);
 
     // Center the post card in view
@@ -120,13 +127,11 @@ class _PollMentionFieldState extends State<PollMentionField> {
     if (text.isEmpty || _isSubmitting.value || business == null) return;
 
     _isSubmitting.value = true;
-    setState(() {});
     try {
-      await widget.onSubmit?.call(widget.postId, text, business.logo);
+      await widget.onSubmit?.call(widget.postId, business);
       if (!mounted) return;
       _mentionController.clear();
       _selectedBusiness.value = null;
-      setState(() {});
     } finally {
       if (mounted) _isSubmitting.value = false;
     }
@@ -137,87 +142,90 @@ class _PollMentionFieldState extends State<PollMentionField> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final hasBusiness = _selectedBusiness.value != null;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: hasBusiness ? null : _openBottomSheetSearch,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.fromLTRB(8, 3, 3, 3),
-        decoration: BoxDecoration(
-          color: hasBusiness
-              ? colors.primary.withValues(alpha: 0.06)
-              : colors.surface.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
+    // Rebuilds when the picked business changes (no setState).
+    return Obx(() {
+      final hasBusiness = _selectedBusiness.value != null;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: hasBusiness ? null : _openBottomSheetSearch,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.fromLTRB(8, 3, 3, 3),
+          decoration: BoxDecoration(
             color: hasBusiness
-                ? colors.primary.withValues(alpha: 0.55)
-                : colors.outline.withValues(alpha: 0.4),
-            width: hasBusiness ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            _UserAvatar(
-              fallbackUrl: widget.currentUserImage,
-              revision: widget.avatarRevision,
+                ? colors.primary.withValues(alpha: 0.06)
+                : colors.surface.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: hasBusiness
+                  ? colors.primary.withValues(alpha: 0.55)
+                  : colors.outline.withValues(alpha: 0.4),
+              width: hasBusiness ? 1.4 : 1,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Row(
-                children: [
-                  if (_selectedBusiness.value != null) ...[
-                    Flexible(
-                      child: Text(
-                        _selectedBusiness.value!.name,
-                        style: AppTextStyle.textSm(
-                          color: colors.onSurface,
-                          weight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: _clearSelectedBusiness,
-                      child: Icon(
-                        Icons.cancel_rounded,
-                        size: 18,
-                        color: colors.error,
-                      ),
-                    ),
-                  ] else ...[
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 7),
+          ),
+          child: Row(
+            children: [
+              _UserAvatar(
+                fallbackUrl: widget.currentUserImage,
+                revision: widget.avatarRevision,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Row(
+                  children: [
+                    if (_selectedBusiness.value != null) ...[
+                      Flexible(
                         child: Text(
-                          'Mention a business…',
-                          style: AppTextStyle.textXs(
-                            color: colors.onSurfaceVariant,
+                          _selectedBusiness.value!.name,
+                          style: AppTextStyle.textSm(
+                            color: colors.onSurface,
+                            weight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: _clearSelectedBusiness,
+                        child: Icon(
+                          Icons.cancel_rounded,
+                          size: 18,
+                          color: colors.error,
+                        ),
+                      ),
+                    ] else ...[
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: Text(
+                            'Mention a business…',
+                            style: AppTextStyle.textXs(
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            Obx(() {
-              final isSubmitting = _isSubmitting.value;
-              final hasSelected = _selectedBusiness.value != null;
-              return _SendButton(
-                isSubmitting: isSubmitting,
-                enabled: hasSelected && !isSubmitting,
-                onTap: _submit,
-              );
-            }),
-          ],
+              Obx(() {
+                final isSubmitting = _isSubmitting.value;
+                final hasSelected = _selectedBusiness.value != null;
+                return _SendButton(
+                  isSubmitting: isSubmitting,
+                  enabled: hasSelected && !isSubmitting,
+                  onTap: _submit,
+                );
+              }),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

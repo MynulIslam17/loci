@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:loci/core/enums/route_type.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/features/event/presentation/widgets/event_card.dart';
@@ -113,7 +114,8 @@ class RouteCard extends StatelessWidget {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              availabilityType,
+                              // API value ("reservation_and_walk_in") → label.
+                              RouteType.displayLabel(availabilityType),
                               style: const TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -198,4 +200,3 @@ class RouteCard extends StatelessWidget {
     );
   }
 }
-

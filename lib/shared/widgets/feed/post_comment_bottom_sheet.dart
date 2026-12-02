@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/features/community/data/models/comment_model.dart';
+import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/community/presentation/controllers/announcements_comment_controller.dart';
 import 'package:loci/features/home/presentation/controllers/home_comment_controller.dart';
@@ -62,13 +64,39 @@ class _AnnouncementCommentSheetState extends State<_AnnouncementCommentSheet> {
   void initState() {
     super.initState();
     _input = TextEditingController();
-    _comments.fetchComments(postId: widget.postId);
+    // Loading resets observed state: start after the first frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _comments.fetchComments(postId: widget.postId);
+    });
   }
 
   @override
   void dispose() {
     _input.dispose();
     super.dispose();
+  }
+
+  /// False keeps the typed text in the field so the user can retry.
+  Future<bool> _send(String text) async {
+    final posted = await _comments.postComment(
+      content: text,
+      postId: widget.postId,
+    );
+    if (!posted) {
+      SnackbarService.error(
+        _comments.postErrorMessage.value ??
+            "Couldn't post your comment. Please try again.",
+      );
+    }
+    return posted;
+  }
+
+  Future<void> _delete(CommentModel comment) async {
+    final error = await _comments.deleteComment(
+      postId: widget.postId,
+      commentId: comment.id,
+    );
+    if (error != null) SnackbarService.error(error);
   }
 
   @override
@@ -83,10 +111,11 @@ class _AnnouncementCommentSheetState extends State<_AnnouncementCommentSheet> {
         currentUserImage: auth.userModel?.avatar ?? '',
         isLoading: _comments.isLoading.value,
         isSending: _comments.isPosting.value,
-        onSendTap: (text) => _comments.postComment(
-          content: text,
-          postId: widget.postId,
-        ),
+        loadErrorMessage: _comments.errorMessage.value,
+        onRetry: () => _comments.fetchComments(postId: widget.postId),
+        onSendTap: _send,
+        canDelete: _comments.canDelete,
+        onDelete: _delete,
       ),
     );
   }
@@ -114,7 +143,11 @@ class _HomeCommentSheetState extends State<_HomeCommentSheet> {
   void initState() {
     super.initState();
     _input = TextEditingController();
-    widget.commentController.fetchComments(questionId: widget.questionId);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.commentController.fetchComments(questionId: widget.questionId);
+      }
+    });
   }
 
   @override
@@ -135,10 +168,8 @@ class _HomeCommentSheetState extends State<_HomeCommentSheet> {
         currentUserImage: widget.currentUserImage,
         isLoading: ctrl.isLoading.value,
         isSending: ctrl.isPosting.value,
-        onSendTap: (text) => ctrl.postComment(
-          content: text,
-          questionId: widget.questionId,
-        ),
+        onSendTap: (text) =>
+            ctrl.postComment(content: text, questionId: widget.questionId),
       ),
     );
   }

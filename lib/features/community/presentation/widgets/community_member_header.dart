@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/features/community/presentation/controllers/my_community_controller.dart';
+import 'package:loci/features/community/presentation/widgets/community_header_error.dart';
 import 'package:loci/features/community/presentation/widgets/community_header_identity.dart';
 import 'package:loci/features/community/presentation/widgets/community_header_map_preview.dart';
 import 'package:loci/features/community/presentation/widgets/community_owner_header_shimmer.dart';
 
 class CommunityMemberHeader extends StatelessWidget {
-  const CommunityMemberHeader({super.key, this.fallbackName});
+  const CommunityMemberHeader({super.key, this.fallbackName, this.appBarTitle});
 
   final String? fallbackName;
+  final String? appBarTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -19,6 +21,13 @@ class CommunityMemberHeader extends StatelessWidget {
         return const CommunityOwnerHeaderShimmer(
           showIdentity: true,
           showMapPreview: true,
+        );
+      }
+
+      if (controller.showLoadError) {
+        return CommunityHeaderError(
+          message: controller.errorMessage.value!,
+          onRetry: controller.retry,
         );
       }
 
@@ -54,6 +63,7 @@ class CommunityMemberHeader extends StatelessWidget {
           CommunityHeaderIdentity(
             community: community,
             fallbackName: fallbackName,
+            appBarTitle: appBarTitle,
           ),
           CommunityHeaderMapPreview(
             businessName: businessName,

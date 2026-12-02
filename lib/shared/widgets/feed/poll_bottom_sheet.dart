@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/app_colors.dart';
+import 'package:loci/core/utils/dialog_helper.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/main_nav/presentation/widgets/ios_glass_bottom_nav_bar.dart';
 import 'package:loci/shared/models/post_card_view_model.dart';
@@ -16,6 +17,13 @@ class PollBottomSheet extends StatefulWidget {
   final String? currentUserId;
   final void Function(String optionId)? onVote;
 
+  /// Opens the business an option names (Loci profile or Google place).
+  final void Function(PostPollOption option)? onOpenBusiness;
+
+  /// Whether the viewer may remove [option]; null hides "Remove".
+  final bool Function(PostPollOption option)? canDeleteOption;
+  final Future<bool> Function(PostPollOption option)? onDeleteOption;
+
   const PollBottomSheet({
     super.key,
     required this.pollQuestion,
@@ -23,6 +31,9 @@ class PollBottomSheet extends StatefulWidget {
     required this.options,
     this.currentUserId,
     this.onVote,
+    this.onOpenBusiness,
+    this.canDeleteOption,
+    this.onDeleteOption,
   });
 
   static void show(
@@ -30,6 +41,9 @@ class PollBottomSheet extends StatefulWidget {
     PostCardViewModel viewModel, {
     String? currentUserId,
     void Function(String optionId)? onVote,
+    void Function(PostPollOption option)? onOpenBusiness,
+    bool Function(PostPollOption option)? canDeleteOption,
+    Future<bool> Function(PostPollOption option)? onDeleteOption,
   }) {
     final options = viewModel.pollOptions;
     if (options == null || options.isEmpty) return;
@@ -48,6 +62,9 @@ class PollBottomSheet extends StatefulWidget {
         options: options,
         currentUserId: currentUserId,
         onVote: onVote,
+        onOpenBusiness: onOpenBusiness,
+        canDeleteOption: canDeleteOption,
+        onDeleteOption: onDeleteOption,
       ),
     ).whenComplete(() => FocusManager.instance.primaryFocus?.unfocus());
   }
@@ -59,6 +76,28 @@ class PollBottomSheet extends StatefulWidget {
 class _PollBottomSheetState extends State<PollBottomSheet> {
   final _selectedId = RxnString();
   String? _myVotedOptionId;
+
+  /// Options and total shown here; a removed option leaves the list in
+  /// place (the sheet stays open).
+  late final _options = <PostPollOption>[...widget.options].obs;
+  late final _totalVotes = widget.totalVotes.obs;
+
+  /// Option whose removal is in flight (shows a spinner on its bin).
+  final _removingId = RxnString();
+
+  Future<void> _remove(PostPollOption opt) async {
+    if (_removingId.value != null) return;
+    _removingId.value = opt.id;
+    final ok = await widget.onDeleteOption!(opt);
+    if (!mounted) return;
+    _removingId.value = null;
+    if (!ok) return;
+    _options.removeWhere((o) => o.id == opt.id);
+    _totalVotes.value = (_totalVotes.value - opt.voteCount).clamp(0, 1 << 31);
+    if (_selectedId.value == opt.id) _selectedId.value = null;
+    if (_myVotedOptionId == opt.id) _myVotedOptionId = null;
+    if (_options.isEmpty) Navigator.of(context).pop();
+  }
 
   @override
   void initState() {
@@ -104,10 +143,13 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
               ),
               const SizedBox(height: 4),
             ],
-            Text(
-              '${widget.totalVotes} total votes',
-              style: AppTextStyle.textXs(
-                color: context.colorScheme.onSurfaceVariant,
+            Obx(
+              () => Text(
+                '${_totalVotes.value} total '
+                '${_totalVotes.value == 1 ? 'vote' : 'votes'}',
+                style: AppTextStyle.textXs(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             const SizedBox(height: 20),
@@ -118,16 +160,19 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
                 // returns, so reads there don't register (GetX would throw
                 // "improper use of GetX" with no synchronous observable).
                 final selectedId = _selectedId.value;
+                final options = _options.toList();
+                final totalVotes = _totalVotes.value;
+                final removingId = _removingId.value;
                 return ListView.separated(
                   shrinkWrap: true,
                   physics: const ClampingScrollPhysics(),
-                  itemCount: widget.options.length,
+                  itemCount: options.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (_, index) {
-                    final opt = widget.options[index];
+                    final opt = options[index];
                     final isSelected = selectedId == opt.id;
-                    final percent = widget.totalVotes > 0
-                        ? (opt.voteCount / widget.totalVotes).clamp(0.0, 1.0)
+                    final percent = totalVotes > 0
+                        ? (opt.voteCount / totalVotes).clamp(0.0, 1.0)
                         : 0.0;
 
                     return GestureDetector(
@@ -141,7 +186,9 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(12),
                           color: isSelected
-                              ? context.colorScheme.primary.withValues(alpha: 0.08)
+                              ? context.colorScheme.primary.withValues(
+                                  alpha: 0.08,
+                                )
                               : Colors.transparent,
                           border: Border.all(
                             color: isSelected
@@ -173,6 +220,15 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
                                           : context.colorScheme.onSurface,
                                     ),
                                   ),
+                                  if (opt.isLinked &&
+                                      widget.onOpenBusiness != null)
+                                    _BusinessLink(
+                                      onLoci: opt.businessId != null,
+                                      onTap: () {
+                                        Navigator.pop(context);
+                                        widget.onOpenBusiness!(opt);
+                                      },
+                                    ),
                                   const SizedBox(height: 8),
                                   Row(
                                     children: [
@@ -192,7 +248,7 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
-                                        '${opt.percentage.toStringAsFixed(0)}%',
+                                        '${(percent * 100).toStringAsFixed(0)}%',
                                         style: AppTextStyle.textXs(
                                           weight: FontWeight.w600,
                                           color: isSelected
@@ -212,7 +268,19 @@ class _PollBottomSheetState extends State<PollBottomSheet> {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            _RadioDot(isSelected: isSelected),
+                            Column(
+                              children: [
+                                _RadioDot(isSelected: isSelected),
+                                if (widget.onDeleteOption != null &&
+                                    (widget.canDeleteOption?.call(opt) ??
+                                        false))
+                                  _RemoveOptionButton(
+                                    label: opt.text,
+                                    isRemoving: removingId == opt.id,
+                                    onRemove: () => _remove(opt),
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -283,6 +351,86 @@ class _RadioDot extends StatelessWidget {
               ),
             )
           : null,
+    );
+  }
+}
+
+/// "On Loci ›" / "Not on Loci yet ›" under an option that names a business.
+class _BusinessLink extends StatelessWidget {
+  const _BusinessLink({required this.onLoci, required this.onTap});
+
+  final bool onLoci;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final color = onLoci ? colors.primary : colors.onSurfaceVariant;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              onLoci ? Icons.verified_rounded : Icons.place_outlined,
+              size: 12,
+              color: color,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              onLoci ? 'On Loci · View' : 'Not on Loci yet · View',
+              style: AppTextStyle.textXs(color: color, weight: FontWeight.w600),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 14, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Small bin under the radio dot, with a confirm step.
+class _RemoveOptionButton extends StatelessWidget {
+  const _RemoveOptionButton({
+    required this.label,
+    required this.onRemove,
+    this.isRemoving = false,
+  });
+
+  final String label;
+  final VoidCallback onRemove;
+  final bool isRemoving;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isRemoving) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    return IconButton(
+      tooltip: 'Remove option',
+      visualDensity: VisualDensity.compact,
+      icon: Icon(
+        Icons.delete_outline,
+        size: 20,
+        color: context.colorScheme.error,
+      ),
+      onPressed: () => showDeleteDialog(
+        context: context,
+        title: 'Remove option',
+        message: 'Remove "$label" from this poll? Its votes are removed too.',
+        confirmLabel: 'Remove',
+        onDelete: onRemove,
+      ),
     );
   }
 }

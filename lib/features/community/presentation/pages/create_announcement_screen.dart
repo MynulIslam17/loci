@@ -7,12 +7,12 @@ import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/community/data/models/activity_model.dart';
 import 'package:loci/features/community/presentation/controllers/create_announcement_controller.dart';
 import 'package:loci/features/community/presentation/widgets/create_announcement_activity_section.dart';
+import 'package:loci/shared/widgets/app_image_picker.dart';
 import 'package:loci/shared/widgets/attachment_picker_field.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 import 'package:loci/shared/widgets/custom_dropdown.dart';
 import 'package:loci/shared/widgets/custom_text_field.dart';
-import 'package:loci/shared/widgets/file_picker.dart';
 
 /// Screen for creating a community announcement (notice, offer, or activity).
 ///
@@ -36,7 +36,10 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
   final _controller = Get.find<CreateAnnouncementController>();
 
   // Form state owned by the screen.
-  final _formKey = GlobalKey<FormState>();
+  // Replaced on type change so errors from the previous type's fields don't
+  // linger; the text lives in the controllers below, so nothing typed is lost.
+  final _formKey = Rx<GlobalKey<FormState>>(GlobalKey<FormState>());
+  Worker? _typeWorker;
   final _detailsController = TextEditingController();
   final _activitySearchController = TextEditingController();
 
@@ -51,11 +54,15 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
     super.initState();
     _initControllerFromArguments();
     _watchActivitySuggestions();
+    _typeWorker = ever(_controller.announcementType, (_) {
+      _formKey.value = GlobalKey<FormState>();
+    });
   }
 
   @override
   void dispose() {
     _suggestionsWorker?.dispose();
+    _typeWorker?.dispose();
     _scrollController.dispose();
     _detailsController.dispose();
     _activitySearchController.dispose();
@@ -65,10 +72,18 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
   /// Binds the controller to the community passed in via route arguments.
   void _initControllerFromArguments() {
     final args = Get.arguments as Map<String, dynamic>? ?? {};
-    _controller.bind(
-      communityId: args['communityId']?.toString() ?? '',
-      postAsBusiness: args['postAsBusiness'] == true,
-    );
+    final communityId = args['communityId']?.toString() ?? '';
+    final postAsBusiness = args['postAsBusiness'] == true;
+    // bind() resets observed form state; doing it mid-build would mark other
+    // Obx widgets dirty during build. The first frame is off-screen (route
+    // transition), so binding right after it shows nothing stale.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _controller.bind(
+        communityId: communityId,
+        postAsBusiness: postAsBusiness,
+      );
+    });
     _detailsController.clear();
     _activitySearchController.clear();
   }
@@ -96,26 +111,16 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
     });
   }
 
-  // Offers accept images only — the backend rejects other file types.
-  static const _offerImageExtensions = [
-    'jpg',
-    'jpeg',
-    'png',
-    'webp',
-    'heic',
-    'heif',
-  ];
-
+  /// Offer image: the same Camera / Photo Library sheet used elsewhere in the
+  /// app (not the Files app). The picked photo — HEIC/Live Photo included —
+  /// is converted to a JPEG the backend accepts.
   Future<void> _pickOfferAttachment() async {
-    try {
-      final file = await AppFilePicker.pickSingle(
-        allowedExtensions: _offerImageExtensions,
-      );
-      if (file == null) return;
-      _controller.setAttachment(file);
-    } catch (e) {
-      SnackbarService.error(e.toString().replaceFirst('Exception: ', ''));
-    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await AppImagePicker.pickOne(
+      context: context,
+      kind: ImageUploadKind.normal,
+      onSelected: _controller.setAttachment,
+    );
   }
 
   void _onActivitySelected(ActivityModel activity) {
@@ -123,7 +128,7 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
   }
 
   Future<void> _publishAnnouncement() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_formKey.value.currentState?.validate() ?? false)) return;
 
     final published = await _controller.publishAnnouncement(
       _detailsController.text,
@@ -159,27 +164,29 @@ class _CreateAnnouncementScreenState extends State<CreateAnnouncementScreen> {
             child: SingleChildScrollView(
               controller: _scrollController,
               padding: const EdgeInsets.all(16),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const _FormHeader(),
-                    const SizedBox(height: 20),
-                    _AnnouncementTypeSelector(
-                      controller: _controller,
-                      onLeaveActivityType: _activitySearchController.clear,
-                    ),
-                    const SizedBox(height: 20),
-                    _AnnouncementFields(
-                      controller: _controller,
-                      detailsController: _detailsController,
-                      activitySearchController: _activitySearchController,
-                      activityFieldKey: _activityFieldKey,
-                      onPickAttachment: _pickOfferAttachment,
-                      onActivitySelected: _onActivitySelected,
-                    ),
-                  ],
+              child: Obx(
+                () => Form(
+                  key: _formKey.value,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _FormHeader(),
+                      const SizedBox(height: 20),
+                      _AnnouncementTypeSelector(
+                        controller: _controller,
+                        onLeaveActivityType: _activitySearchController.clear,
+                      ),
+                      const SizedBox(height: 20),
+                      _AnnouncementFields(
+                        controller: _controller,
+                        detailsController: _detailsController,
+                        activitySearchController: _activitySearchController,
+                        activityFieldKey: _activityFieldKey,
+                        onPickAttachment: _pickOfferAttachment,
+                        onActivitySelected: _onActivitySelected,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -341,7 +348,7 @@ class _AnnouncementFields extends StatelessWidget {
               onPickFile: onPickAttachment,
               onRemoveFile: controller.clearAttachment,
               title: 'Image',
-              emptyLabel: 'Add image (JPG or PNG)',
+              emptyLabel: 'Add image',
             ),
           ],
         ],

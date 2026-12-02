@@ -16,6 +16,10 @@ class AnnouncementTypeCache {
   String? errorMessage;
   String searchQuery = '';
 
+  /// Bumped for every first-page request; a response from an older request
+  /// (e.g. an earlier search still in flight) is ignored.
+  int requestSeq = 0;
+
   bool get hasMore => meta?.hasNextPage ?? false;
   bool get isEmpty => ids.isEmpty;
 }

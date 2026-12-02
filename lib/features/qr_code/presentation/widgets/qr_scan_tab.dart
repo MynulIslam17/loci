@@ -12,10 +12,7 @@ enum _CameraPermission { checking, granted, denied, permanentlyDenied }
 
 /// Starts the camera after mount and stops on dispose — avoids racing `start()`.
 class _QrCameraPreview extends StatefulWidget {
-  const _QrCameraPreview({
-    required this.controller,
-    required this.onDetect,
-  });
+  const _QrCameraPreview({required this.controller, required this.onDetect});
 
   final MobileScannerController controller;
   final void Function(String code) onDetect;
@@ -87,7 +84,8 @@ class QrScanTab extends StatefulWidget {
 }
 
 class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
-  final Rx<_CameraPermission> _cameraPermission = _CameraPermission.checking.obs;
+  final Rx<_CameraPermission> _cameraPermission =
+      _CameraPermission.checking.obs;
   final RxBool _torchOn = false.obs;
   final RxBool _isProcessingScan = false.obs;
 
@@ -148,7 +146,9 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
     } on MobileScannerException catch (e) {
       if (e.errorCode != MobileScannerErrorCode.controllerInitializing) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 350));
-      if (mounted && widget.isActive && !widget.scannerController.value.isRunning) {
+      if (mounted &&
+          widget.isActive &&
+          !widget.scannerController.value.isRunning) {
         await widget.scannerController.start();
       }
     }
@@ -200,8 +200,8 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
             onAllow: _requestCameraPermission,
             onOpenSettings: openAppSettings,
             title: 'Camera access needed',
-            description: _cameraPermission.value ==
-                    _CameraPermission.permanentlyDenied
+            description:
+                _cameraPermission.value == _CameraPermission.permanentlyDenied
                 ? 'Enable camera access in Settings to scan connection QR codes.'
                 : 'We need your camera to scan another member\'s QR code.',
           );
@@ -230,7 +230,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 6),
           Text(
-            'Point your camera at another member\'s QR code',
+            'Point your camera at a member\'s or community\'s QR code',
             textAlign: TextAlign.center,
             style: AppTextStyle.textSm(color: colorScheme.onSurfaceVariant),
           ),
@@ -253,22 +253,18 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
                   if (showCamera)
                     Container(color: Colors.black.withValues(alpha: 0.15)),
                   if (showCamera) const ScannerOverlay(),
-                  Obx(
-                    () {
-                      final busy =
-                          widget.controller.isConnecting ||
-                          _isProcessingScan.value;
-                      if (!busy) return const SizedBox.shrink();
-                      return Container(
-                        color: Colors.black54,
-                        child: const Center(
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                  Obx(() {
+                    final busy =
+                        widget.controller.isConnecting ||
+                        _isProcessingScan.value;
+                    if (!busy) return const SizedBox.shrink();
+                    return Container(
+                      color: Colors.black54,
+                      child: const Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      ),
+                    );
+                  }),
                 ],
               ),
             ),

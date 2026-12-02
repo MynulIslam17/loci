@@ -14,11 +14,12 @@ class MemberCard extends StatelessWidget {
   String get _joinedVia {
     switch (member.addedVia.toLowerCase()) {
       case 'qr':
-        return 'QR Code';
+        return 'Joined via QR code';
       case 'email':
-        return 'Email Invite';
+        return 'Invited by email';
       default:
-        return member.addedVia;
+        final via = member.addedVia.trim();
+        return via.isEmpty ? 'Joined' : 'Joined via $via';
     }
   }
 

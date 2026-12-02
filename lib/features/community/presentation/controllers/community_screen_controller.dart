@@ -1,5 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'dart:async';
+import 'package:loci/features/community/presentation/controllers/all_community_controller.dart';
+import 'package:loci/features/community/presentation/pages/place_profile_screen.dart';
+import 'package:loci/features/community/domain/services/community_service.dart';
+import 'package:loci/features/community/data/models/announcement_model.dart';
+import 'package:loci/features/browse_business/data/models/browse_business_model.dart';
+import 'package:loci/features/community/data/community_api_exception.dart';
 import 'package:loci/core/enums/announcement_type.dart';
 import 'package:loci/core/enums/community_role.dart';
 import 'package:loci/core/enums/question_type.dart';
@@ -41,13 +48,18 @@ class CommunityScreenController extends GetxController {
   PostPollOptionController get _pollOptions => Get.find();
   VoteController get _votes => Get.find();
   AuthController get _auth => Get.find();
+  CommunityService get _service => Get.find();
+
+  String? get _me => _auth.userModel?.id;
+  bool get _isOwner => role == CommunityRole.owner;
 
   String get title {
     final name = communityName?.trim();
     return name != null && name.isNotEmpty ? name : 'Community';
   }
 
-  void bind({
+  /// Sets who/what this screen shows. Plain fields only — safe during build.
+  void configure({
     CommunityRole? role,
     String? communityId,
     String? communityName,
@@ -55,7 +67,20 @@ class CommunityScreenController extends GetxController {
     this.role = role;
     this.communityId = communityId;
     this.communityName = communityName;
+  }
 
+  void bind({CommunityRole? role, String? communityId, String? communityName}) {
+    configure(
+      role: role,
+      communityId: communityId,
+      communityName: communityName,
+    );
+    load();
+  }
+
+  /// Resets and loads the shared controllers for [communityId]. Changes
+  /// observed state, so call it outside the build phase.
+  void load() {
     final id = communityId;
     if (id == null || id.isEmpty) return;
 
@@ -106,13 +131,13 @@ class CommunityScreenController extends GetxController {
 
   void toggleLike(String postId) => _likes.toggleLike(postId);
 
-  Future<void> postQuestion(
+  Future<bool> postQuestion(
     String question,
     String category,
     QuestionType type,
   ) async {
     final id = communityId;
-    if (id == null || id.isEmpty) return;
+    if (id == null || id.isEmpty) return false;
 
     if (role == CommunityRole.owner && _community.community.value == null) {
       await _community.fetchCommunity(id);
@@ -133,33 +158,43 @@ class CommunityScreenController extends GetxController {
         _questions.errorMessage.value ?? 'Something went wrong',
       );
     }
+    // false keeps the composer text so the user can try again.
+    return success;
   }
 
+  /// Adds [business] as a poll option, linked by its Loci id or, for a
+  /// Google place not on Loci, its place id.
   Future<void> submitMentionOption(
     String announcementId,
-    String text,
-    String image,
+    BrowseBusinessModel business,
   ) async {
     final updated = await _pollOptions.addPollOption(
       announcementId: announcementId,
-      question: text,
-      imageUrl: image.isNotEmpty ? image : null,
+      question: business.name,
+      imageUrl: business.logo.isNotEmpty ? business.logo : null,
+      businessId: business.isRegistered && business.id.isNotEmpty
+          ? business.id
+          : null,
+      placeId: business.isRegistered ? null : business.placeId,
     );
 
     if (updated != null) {
-      if (updated.pollOptions != null && updated.pollOptions!.isNotEmpty) {
-        _announcements.replaceAnnouncement(updated);
-      } else {
+      // Merge into the post on screen; refetch only if that isn't possible.
+      if (!_announcements.applyPollOptionUpdate(announcementId, updated)) {
         await _announcements.refreshAnnouncements(AnnouncementType.question);
       }
       return;
     }
 
-    final message =
-        _pollOptions.errorMessage.value ?? 'Failed to add option';
-    if (!message.toLowerCase().contains('already')) {
+    final message = _pollOptions.errorMessage.value ?? 'Failed to add option';
+    final duplicate =
+        _pollOptions.errorCode.value ==
+            CommunityErrorCode.duplicatePollOption ||
+        message.toLowerCase().contains('already');
+    if (!duplicate) {
       SnackbarService.error(message);
     } else {
+      SnackbarService.info('${business.name} is already in this poll.');
       await _announcements.refreshAnnouncements(AnnouncementType.question);
     }
   }
@@ -178,7 +213,71 @@ class CommunityScreenController extends GetxController {
       ),
       currentUserId: _auth.userModel?.id,
       onVote: (optionId) => submitVote(announcementId, optionId),
+      onOpenBusiness: (option) => openOptionBusiness(context, option),
+      canDeleteOption: (option) => canDeletePollOption(announcement, option),
+      onDeleteOption: (option) => deletePollOption(announcementId, option.id),
     );
+  }
+
+  // ── Delete / leave / cancel ─────────────────────────────────────────────
+
+  /// Author, or the community owner (moderation). The server re-checks.
+  bool canDeletePost(AnnouncementModel post) {
+    final me = _me;
+    return _isOwner || (me != null && post.createdBy?.id == me);
+  }
+
+  /// Post author / owner: any option. The adder: only while nobody else has
+  /// voted on it (otherwise 409 `OPTION_HAS_VOTES`).
+  bool canDeletePollOption(AnnouncementModel post, PostPollOption option) {
+    final me = _me;
+    if (canDeletePost(post)) return true;
+    if (me == null || option.addedBy != me) return false;
+    return option.voters.every((v) => v.userId == me);
+  }
+
+  Future<bool> deletePost(String announcementId) async {
+    try {
+      await _service.deleteAnnouncement(announcementId);
+      _announcements.removeAnnouncement(announcementId);
+      SnackbarService.success('Post deleted');
+      return true;
+    } catch (e) {
+      SnackbarService.error(_reason(e, 'Could not delete the post'));
+      return false;
+    }
+  }
+
+  /// True once removed (the poll sheet then drops it and stays open).
+  Future<bool> deletePollOption(String announcementId, String optionId) async {
+    try {
+      await _service.deletePollOption(announcementId, optionId);
+      _announcements.removePollOption(announcementId, optionId);
+      SnackbarService.success('Option removed');
+      return true;
+    } catch (e) {
+      final code = CommunityApiException.codeOf(e);
+      SnackbarService.error(
+        code == CommunityErrorCode.optionHasVotes
+            ? 'Others have voted for this option, so it can no longer be '
+                  'removed.'
+            : _reason(e, 'Could not remove the option'),
+      );
+      if (code == CommunityErrorCode.optionHasVotes) {
+        await _announcements.refreshAnnouncements(AnnouncementType.question);
+      }
+      return false;
+    }
+  }
+
+  /// Opens the business a poll option names: its Loci profile, or the
+  /// Google place page with "Claim this business".
+  void openOptionBusiness(BuildContext context, PostPollOption option) =>
+      PollOptionNavigation.open(option);
+
+  static String _reason(Object e, String fallback) {
+    final text = e.toString().replaceFirst('Exception: ', '').trim();
+    return text.isEmpty ? fallback : text;
   }
 
   Future<void> submitVote(String announcementId, String optionId) async {
@@ -198,6 +297,44 @@ class CommunityScreenController extends GetxController {
       );
     } else {
       SnackbarService.error(_votes.errorMessage.value ?? 'Vote failed');
+    }
+  }
+
+  /// Member leaves this community (the owner can't: 400
+  /// `OWNER_CANNOT_LEAVE`). Returns true once left.
+  Future<bool> leaveCommunity() async {
+    final id = communityId;
+    if (id == null || id.isEmpty) return false;
+    try {
+      await _service.leaveCommunity(id);
+    } catch (e) {
+      // Not a member any more (left elsewhere): same end state.
+      if (CommunityApiException.codeOf(e) != CommunityErrorCode.notAMember) {
+        SnackbarService.error(
+          CommunityApiException.codeOf(e) == CommunityErrorCode.ownerCannotLeave
+              ? "Owners can't leave their own community."
+              : _reason(e, 'Could not leave the community'),
+        );
+        return false;
+      }
+    }
+    if (Get.isRegistered<AllCommunityController>()) {
+      unawaited(Get.find<AllCommunityController>().refreshCommunities());
+    }
+    SnackbarService.success(
+      'You left ${title == 'Community' ? 'the community' : title}',
+    );
+    return true;
+  }
+
+  /// Undo "Going". The backend refuses for an event that already started.
+  Future<void> cancelRsvp(String eventId) async {
+    try {
+      await _service.cancelRsvp(eventId);
+      _announcements.updateEventRsvpStatus(eventId, RsvpStatus.notResponded);
+      SnackbarService.success('RSVP cancelled');
+    } catch (e) {
+      SnackbarService.error(_reason(e, 'Could not cancel the RSVP'));
     }
   }
 

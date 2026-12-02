@@ -139,6 +139,7 @@ class _ActivitySearchField extends StatelessWidget {
             },
             onChanged: controller.onActivityQueryChanged,
             onTap: controller.openActivitySuggestions,
+            autocorrect: false,
             prefixIcon: Icon(Icons.search, color: colors.onSurfaceVariant),
           );
         }),

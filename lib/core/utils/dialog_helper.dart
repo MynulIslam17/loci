@@ -6,6 +6,8 @@ Future<void> showDeleteDialog({
   required String title,
   required String message,
   required VoidCallback onDelete,
+  String confirmLabel = 'Delete',
+  String cancelLabel = 'Cancel',
 }) {
   return showGeneralDialog(
     context: context,
@@ -116,7 +118,7 @@ Future<void> showDeleteDialog({
                                   ),
                                 ),
                                 child: Text(
-                                  "Cancel",
+                                  cancelLabel,
                                   style: TextStyle(
                                     color: Theme.of(
                                       context,
@@ -146,8 +148,8 @@ Future<void> showDeleteDialog({
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                 ),
-                                child: const Text(
-                                  "Delete",
+                                child: Text(
+                                  confirmLabel,
                                   style: TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ),

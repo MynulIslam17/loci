@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:loci/core/constants/app_url.dart';
 import 'package:loci/core/enums/acitivty_ref_type.dart';
 import 'package:loci/core/network/network_caller.dart';
+import 'package:loci/features/community/data/community_api_exception.dart';
 
 /// Community data layer: remote HTTP via [NetworkCaller].
 class CommunityRepository {
@@ -10,13 +11,20 @@ class CommunityRepository {
 
   CommunityRepository(this._network);
 
+  /// [search] filters both the joined and the available list by name.
   Future<Map<String, dynamic>> getCommunities({
     required int page,
     required int limit,
+    String? search,
   }) async {
+    final String query = search?.trim() ?? '';
     final res = await _network.getRequest(
       url: AppUrl.community,
-      queryParams: {'page': page, 'limit': limit},
+      queryParams: {
+        'page': page,
+        'limit': limit,
+        if (query.isNotEmpty) 'search': query,
+      },
     );
     if (!res.isSuccess || res.body == null) {
       throw Exception(res.errorMessage ?? 'Failed to load communities');
@@ -30,15 +38,13 @@ class CommunityRepository {
       body: {'qrCode': qrCode},
     );
     if (!res.isSuccess) {
-      throw Exception(res.errorMessage ?? 'Failed to join community');
+      throw CommunityApiException.from(res, 'Failed to join community');
     }
     return res.body ?? <String, dynamic>{};
   }
 
   Future<Map<String, dynamic>> getCommunityQr(String communityId) async {
-    final res = await _network.getRequest(
-      url: AppUrl.communityQr(communityId),
-    );
+    final res = await _network.getRequest(url: AppUrl.communityQr(communityId));
     if (!res.isSuccess || res.body == null) {
       throw Exception(
         res.body?['message'] ??
@@ -173,6 +179,8 @@ class CommunityRepository {
         'page': page,
         'limit': limit,
         'businessId': businessId,
+        // Drafts can't be shared (400 ACTIVITY_NOT_SHAREABLE), so hide them.
+        'status': 'published',
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       },
     );
@@ -213,16 +221,23 @@ class CommunityRepository {
     required String announcementId,
     required String text,
     String? imageUrl,
+    String? businessId,
+    String? placeId,
   }) async {
     final res = await _network.postRequest(
       url: AppUrl.addPollOption(announcementId),
       body: {
         'text': text,
         if (imageUrl != null && imageUrl.isNotEmpty) 'image': imageUrl,
+        // One or the other; both is a 422.
+        if (businessId != null && businessId.isNotEmpty)
+          'businessId': businessId
+        else if (placeId != null && placeId.isNotEmpty)
+          'placeId': placeId,
       },
     );
     if (!res.isSuccess || res.body == null) {
-      throw Exception(res.errorMessage ?? 'Failed to add poll option');
+      throw CommunityApiException.from(res, 'Failed to add poll option');
     }
     return res.body!;
   }
@@ -269,17 +284,22 @@ class CommunityRepository {
       final bool planRejection =
           code == 'SUBSCRIPTION_REQUIRED' ||
           code == 'INSUFFICIENT_SPOTLIGHT_CREDITS';
-      throw Exception(
-        (planRejection ? res.errorMessage : res.body?['message']) ??
-            res.errorMessage ??
-            'Failed to add member',
-      );
+      if (planRejection) {
+        throw CommunityApiException(
+          res.errorMessage ?? 'Failed to add member',
+          code: code is String ? code : null,
+          statusCode: res.statusCode,
+        );
+      }
+      throw CommunityApiException.from(res, 'Failed to add member');
     }
     return res.body ?? {};
   }
 
   Future<String> exportCommunityMembers({required String communityId}) async {
-    return _network.getTextBody(url: AppUrl.exportCommunityMembers(communityId));
+    return _network.getTextBody(
+      url: AppUrl.exportCommunityMembers(communityId),
+    );
   }
 
   Future<void> removeMember({
@@ -294,6 +314,48 @@ class CommunityRepository {
         res.body?['message'] ?? res.errorMessage ?? 'Failed to remove member',
       );
     }
+  }
+
+  Future<void> _delete(String url, String fallback) async {
+    final res = await _network.deleteRequest(url: url);
+    if (!res.isSuccess) throw CommunityApiException.from(res, fallback);
+  }
+
+  /// Author, community owner or admin.
+  Future<void> deleteAnnouncement(String announcementId) =>
+      _delete(AppUrl.announcement(announcementId), 'Could not delete the post');
+
+  Future<void> deleteComment(String announcementId, String commentId) =>
+      _delete(
+        AppUrl.announcementCommentItem(announcementId, commentId),
+        'Could not delete the comment',
+      );
+
+  /// 409 `OPTION_HAS_VOTES` when the adder deletes an option others voted on.
+  Future<void> deletePollOption(String announcementId, String optionId) =>
+      _delete(
+        AppUrl.pollOption(announcementId, optionId),
+        'Could not delete the option',
+      );
+
+  /// 400 `OWNER_CANNOT_LEAVE`, 404 `NOT_A_MEMBER`.
+  Future<void> leaveCommunity(String communityId) => _delete(
+    AppUrl.leaveCommunity(communityId),
+    'Could not leave the community',
+  );
+
+  /// Back to `not_responded`; 400 for a past event.
+  Future<void> cancelRsvp(String eventId) =>
+      _delete(AppUrl.rsvpEvent(eventId), 'Could not cancel the RSVP');
+
+  Future<Map<String, dynamic>> getCommunityPreview(String communityId) async {
+    final res = await _network.getRequest(
+      url: AppUrl.communityPreview(communityId),
+    );
+    if (!res.isSuccess || res.body == null) {
+      throw CommunityApiException.from(res, 'Could not load the community');
+    }
+    return res.body!;
   }
 
   Future<Map<String, dynamic>> submitVote({
@@ -314,7 +376,35 @@ class CommunityRepository {
     return res.body!;
   }
 
-  Future<Map<String, dynamic>> searchBusinesses(String query, {int page = 1, int limit = 10}) async {
+  /// Loci businesses and Google places for a poll mention.
+  Future<Map<String, dynamic>> mentionSearch(
+    String query, {
+    int limit = 20,
+    String? location,
+  }) async {
+    final res = await _network.getRequest(
+      url: AppUrl.mentionSearch,
+      queryParams: {
+        'search': query.trim(),
+        'limit': limit,
+        // "lat,lng" — biases Google results to places near the user.
+        if (location != null && location.isNotEmpty) 'location': location,
+      },
+    );
+    if (!res.isSuccess || res.body is! Map<String, dynamic>) {
+      throw CommunityApiException.from(
+        res,
+        'Could not search businesses. Please try again.',
+      );
+    }
+    return res.body as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> searchBusinesses(
+    String query, {
+    int page = 1,
+    int limit = 10,
+  }) async {
     final queryParams = <String, dynamic>{
       'page': page,
       'limit': limit,

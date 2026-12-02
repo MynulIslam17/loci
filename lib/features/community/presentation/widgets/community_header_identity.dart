@@ -9,10 +9,20 @@ class CommunityHeaderIdentity extends StatelessWidget {
     super.key,
     required this.community,
     this.fallbackName,
+    this.appBarTitle,
   });
 
   final CommunityModel? community;
   final String? fallbackName;
+
+  /// The screen's app bar title. When it already shows this community's name
+  /// the header doesn't repeat it.
+  final String? appBarTitle;
+
+  bool get _repeatsAppBar {
+    final bar = appBarTitle?.trim().toLowerCase();
+    return bar != null && bar.isNotEmpty && bar == _title.trim().toLowerCase();
+  }
 
   String get _title {
     final name = community?.name.trim();
@@ -42,15 +52,16 @@ class CommunityHeaderIdentity extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          _title,
-          style: AppTextStyle.textLg(
-            weight: FontWeight.w700,
-            color: colors.onSurface,
+        if (!_repeatsAppBar)
+          Text(
+            _title,
+            style: AppTextStyle.textLg(
+              weight: FontWeight.w700,
+              color: colors.onSurface,
+            ),
           ),
-        ),
         if (location != null) ...[
-          const SizedBox(height: 8),
+          if (!_repeatsAppBar) const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -72,7 +83,7 @@ class CommunityHeaderIdentity extends StatelessWidget {
             ],
           ),
         ],
-        const SizedBox(height: 16),
+        SizedBox(height: _repeatsAppBar && location == null ? 4 : 16),
       ],
     );
   }

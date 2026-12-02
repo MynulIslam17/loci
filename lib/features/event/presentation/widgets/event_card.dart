@@ -15,6 +15,9 @@ class EventCard extends StatelessWidget {
   final String attendance;
   final String organizer;
   final VoidCallback onRSVP;
+
+  /// When set, the "Attending" button cancels the RSVP (else it's inert).
+  final VoidCallback? onCancelRsvp;
   final VoidCallback? onTapCard;
   final bool isLoading;
   final String rsvpButtonText;
@@ -37,6 +40,7 @@ class EventCard extends StatelessWidget {
     required this.attendance,
     required this.organizer,
     required this.onRSVP,
+    this.onCancelRsvp,
     this.onTapCard,
     this.isLoading = false,
     required this.rsvpButtonText,
@@ -400,7 +404,7 @@ class EventCard extends StatelessWidget {
                       height: 40,
                       child: _isGoing
                           ? OutlinedButton.icon(
-                              onPressed: null,
+                              onPressed: onCancelRsvp,
                               icon: const Icon(
                                 Icons.check_circle_rounded,
                                 size: 16,

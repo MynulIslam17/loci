@@ -1,9 +1,9 @@
 abstract class AppUrl {
   /// base url=================================
-  //static const String baseUrl="https://jakuan5000.syedbipul.me/api/v1";//local
+  //static const String baseUrl = "https://sushil6002.ssh.bd/api/v1"; //local
   static const String baseUrl = "https://api.lociapp.io/api/v1"; //live
 
-// Socket.IO
+  // Socket.IO
   static const String socketUrl = "https://api.lociapp.io";
 
   /// ========================auth===================================
@@ -176,6 +176,18 @@ abstract class AppUrl {
       "$baseUrl/community-members/$communityId/$memberId";
   static String exportCommunityMembers(String communityId) =>
       "$baseUrl/community-members/$communityId/export";
+  static String announcement(String announcementId) =>
+      "$baseUrl/community-announcements/$announcementId";
+  static String announcementCommentItem(
+    String announcementId,
+    String commentId,
+  ) => "$baseUrl/community-announcements/$announcementId/comments/$commentId";
+  static String pollOption(String announcementId, String optionId) =>
+      "$baseUrl/community-announcements/$announcementId/poll-options/$optionId";
+  static String leaveCommunity(String communityId) =>
+      "$baseUrl/communities/$communityId/members/me";
+  static String communityPreview(String communityId) =>
+      "$baseUrl/communities/$communityId/preview";
   static const String crateAnnouncement = "$baseUrl/community-announcements";
   // communityId, type, search, page, limit are supplied via queryParams.
   static const String searchActivity =
@@ -188,6 +200,8 @@ abstract class AppUrl {
   static String addPollOption(String announcementId) =>
       "$baseUrl/community-announcements/$announcementId/poll-options";
   static String findGoogleBusiness = "$baseUrl/businesses/discover";
+  // Loci businesses first, then Google places; `search` is required.
+  static const String mentionSearch = "$baseUrl/businesses/mention-search";
 
   ///--------home
 

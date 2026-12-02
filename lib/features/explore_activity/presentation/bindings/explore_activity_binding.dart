@@ -10,7 +10,6 @@ import 'package:loci/features/explore_activity/presentation/controllers/create_a
 import 'package:loci/features/explore_activity/presentation/controllers/event_edit_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/route_edit_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/raffle_edit_controller.dart';
-import 'package:loci/features/explore_activity/presentation/controllers/view_activity_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/task_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/total_checkin_controller.dart';
 import 'package:loci/features/explore_activity/presentation/controllers/total_participants_controller.dart';
@@ -36,7 +35,6 @@ class ExploreActivityBinding extends Bindings {
     Get.lazyPut(() => EventEditController(service), fenix: true);
     Get.lazyPut(() => RouteEditController(service), fenix: true);
     Get.lazyPut(() => RaffleEditController(service), fenix: true);
-    Get.lazyPut(() => ViewActivityController(), fenix: true);
 
     Get.lazyPut(() => TotalRsvpController(service), fenix: true);
     Get.lazyPut(() => TotalCheckinController(service), fenix: true);

@@ -1,4 +1,5 @@
 import 'package:get/get.dart';
+import 'package:loci/features/community/data/community_api_exception.dart';
 import 'package:loci/features/community/domain/services/community_service.dart';
 import 'package:loci/features/community/presentation/controllers/all_community_controller.dart';
 
@@ -26,6 +27,14 @@ class JoinCommunityController extends GetxController {
       }
       return true;
     } catch (e) {
+      if (CommunityApiException.codeOf(e) == CommunityErrorCode.alreadyJoined) {
+        // Already in: same end state as a join, so show it as one.
+        successMessage.value = "You're already a member of this community.";
+        if (Get.isRegistered<AllCommunityController>()) {
+          await Get.find<AllCommunityController>().refreshCommunities();
+        }
+        return true;
+      }
       errorMessage.value = e.toString().replaceFirst('Exception: ', '');
       return false;
     } finally {

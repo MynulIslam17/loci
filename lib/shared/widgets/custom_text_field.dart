@@ -42,6 +42,10 @@ class CustomTextField extends StatefulWidget {
   final Color? textColor;
   final bool showClearButton;
   final bool autofocus;
+
+  /// Off for search boxes and names, where autocorrect changes what the user
+  /// meant ("noyon" → "not on"). Email fields are always off.
+  final bool autocorrect;
   final EdgeInsets scrollPadding;
 
   const CustomTextField({
@@ -85,6 +89,7 @@ class CustomTextField extends StatefulWidget {
     this.textColor,
     this.showClearButton = false,
     this.autofocus = false,
+    this.autocorrect = true,
     this.scrollPadding = const EdgeInsets.all(20),
   });
 
@@ -93,6 +98,8 @@ class CustomTextField extends StatefulWidget {
 }
 
 class _CustomTextFieldState extends State<CustomTextField> {
+  bool get _isEmail => widget.keyboardType == TextInputType.emailAddress;
+
   late bool _obscureText;
 
   @override
@@ -162,7 +169,13 @@ class _CustomTextFieldState extends State<CustomTextField> {
       readOnly: widget.readOnly,
       controller: widget.controller,
       keyboardType: widget.keyboardType,
-      textCapitalization: widget.textCapitalization,
+      // Autocorrect and capitalisation mangle email addresses
+      // ("john@..." → "John@...", "notanemail" → "not an email").
+      autocorrect: widget.autocorrect && !_isEmail,
+      enableSuggestions: widget.autocorrect && !_isEmail,
+      textCapitalization: _isEmail
+          ? TextCapitalization.none
+          : widget.textCapitalization,
       autofillHints: widget.autofillHints,
       inputFormatters: widget.inputFormatters,
       obscuringCharacter: widget.obscuringCharacter,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/features/community/data/models/announcement_model.dart';
 import 'package:loci/core/enums/announcement_type.dart';
 import 'package:loci/features/browse_business/data/models/browse_business_model.dart';
 import 'package:loci/features/community/domain/services/community_service.dart';
@@ -19,8 +20,12 @@ class FeedTab extends StatefulWidget {
   final void Function(String postId) onCommentTap;
   final void Function(String postId) onPollTap;
   final void Function(String postId) onLikeTap;
-  final Future<void> Function(String postId, String text, String image)
-      onMentionSubmit;
+  final Future<void> Function(String postId, BrowseBusinessModel business)
+  onMentionSubmit;
+
+  /// Whether the viewer may delete a post (author or community owner).
+  final bool Function(AnnouncementModel post)? canDelete;
+  final void Function(String postId)? onDelete;
 
   const FeedTab({
     super.key,
@@ -28,6 +33,8 @@ class FeedTab extends StatefulWidget {
     required this.onPollTap,
     required this.onLikeTap,
     required this.onMentionSubmit,
+    this.canDelete,
+    this.onDelete,
   });
 
   @override
@@ -95,8 +102,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
 
   Future<void> _onMentionSubmit(
     String postId,
-    String text,
-    String image,
+    BrowseBusinessModel business,
   ) async {
     // Keep the user on this post after submit (keyboard close + list rebuild
     // must not jump the NestedScrollView to the top) — same idea as home.
@@ -105,7 +111,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     final savedOffset = position?.pixels;
 
     _dismissMentionUi();
-    await widget.onMentionSubmit(postId, text, image);
+    await widget.onMentionSubmit(postId, business);
     if (!mounted) return;
     _dismissMentionUi();
 
@@ -169,6 +175,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
               return PostCardWidget(
                 key: ValueKey('feed-post-${announcement.id}'),
                 viewModel: viewModel,
+                onDelete: (widget.canDelete?.call(announcement) ?? false)
+                    ? () => widget.onDelete?.call(announcement.id)
+                    : null,
                 onLikeTap: (postId) {
                   _dismissMentionUi();
                   widget.onLikeTap(postId);
@@ -183,6 +192,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                 },
                 onMentionChanged: _onMentionChanged,
                 onMentionSubmit: _onMentionSubmit,
+                mentionIncludePlaces: true,
                 onMentionBusinessSelected: _onMentionBusinessSelected,
                 onMentionFocusChanged: _onMentionFocusChanged,
                 mentionSuggestions: isActive
@@ -194,8 +204,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                 mentionHasNextPage: isActive && searchCtrl.hasNextPage,
                 mentionIsPaginationLoading:
                     isActive && searchCtrl.isPaginationLoading.value,
-                onMentionLoadMore:
-                    isActive ? () => searchCtrl.loadNextPage() : null,
+                onMentionLoadMore: isActive
+                    ? () => searchCtrl.loadNextPage()
+                    : null,
                 currentUserImage: myAvatar,
                 currentUserId: me?.id,
                 avatarRevision: avatarRev,

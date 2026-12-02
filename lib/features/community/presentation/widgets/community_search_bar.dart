@@ -26,6 +26,7 @@ class CommunitySearchBar extends StatelessWidget {
       onChanged: onChanged,
       showClearButton: true,
       onClear: onClear,
+      autocorrect: false,
       textInputAction: TextInputAction.search,
       onFieldSubmitted: (_) => FocusScope.of(context).unfocus(),
       scrollPadding: const EdgeInsets.only(bottom: 120),

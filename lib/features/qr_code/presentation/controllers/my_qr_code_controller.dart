@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/features/community/data/community_api_exception.dart';
 import 'package:loci/core/utils/app_error_messages.dart';
 import 'package:loci/core/utils/paginated_list_fetch_state.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/new_chat_controller.dart';
+import 'package:loci/features/community/domain/community_qr_code.dart';
+import 'package:loci/features/community/domain/services/community_service.dart';
+import 'package:loci/features/community/presentation/controllers/all_community_controller.dart';
 import 'package:loci/features/network/presentation/controllers/connections_controller.dart';
 import 'package:loci/features/network/presentation/controllers/network_dashboard_controller.dart';
 import 'package:loci/features/qr_code/data/models/my_qr_code_model.dart';
@@ -14,9 +18,22 @@ import 'package:loci/shared/widgets/qrcode_maker.dart';
 
 /// UI → [MyQrCodeController] → [QrCodeService] → [QrCodeRepository] → API.
 class MyQrCodeController extends GetxController {
-  MyQrCodeController(this._service);
+  MyQrCodeController(
+    this._service, {
+    Future<String> Function(String qrCode)? joinCommunity,
+  }) : _joinCommunityOverride = joinCommunity;
 
   final QrCodeService _service;
+
+  /// For tests; the app uses [CommunityService.joinCommunity].
+  final Future<String> Function(String qrCode)? _joinCommunityOverride;
+
+  Future<String> _joinCommunity(String qrCode) {
+    final override = _joinCommunityOverride;
+    if (override != null) return override(qrCode);
+    return Get.find<CommunityService>().joinCommunity(qrCode: qrCode);
+  }
+
   final PaginatedListFetchState _fetch = PaginatedListFetchState();
 
   final RxnString _errorMessage = RxnString();
@@ -96,6 +113,12 @@ class MyQrCodeController extends GetxController {
     _isConnecting.value = true;
 
     try {
+      // A community poster's QR joins that community (same endpoint and code
+      // as the Discover "Join" button); everything else is a person.
+      if (isCommunityJoinCode(code)) {
+        return await _joinCommunityFromScan(code);
+      }
+
       final result = await _service.connectViaQr(code);
       _errorMessage.value = null;
 
@@ -106,7 +129,9 @@ class MyQrCodeController extends GetxController {
           Get.find<ConnectionsController>().fetchConnections(isRefresh: true);
         }
         if (Get.isRegistered<NetworkDashboardController>()) {
-          Get.find<NetworkDashboardController>().fetchDashboard(isRefresh: true);
+          Get.find<NetworkDashboardController>().fetchDashboard(
+            isRefresh: true,
+          );
         }
         if (Get.isRegistered<NewChatController>()) {
           Get.find<NewChatController>().markStale();
@@ -122,15 +147,15 @@ class MyQrCodeController extends GetxController {
       final errStr = AppErrorMessages.sanitize(e);
       final lowerErr = errStr.toLowerCase();
 
-      if (lowerErr.contains('already connect') ||
+      if (CommunityApiException.codeOf(e) == CommunityErrorCode.alreadyJoined ||
+          lowerErr.contains('already connect') ||
           lowerErr.contains('already exist') ||
           lowerErr.contains('already friend') ||
-          lowerErr.contains('already member')) {
+          lowerErr.contains('already member') ||
+          lowerErr.contains('already a member') ||
+          lowerErr.contains('already joined')) {
         SnackbarService.info(errStr);
-        return ConnectViaQrResult(
-          message: errStr,
-          isAlreadyConnected: true,
-        );
+        return ConnectViaQrResult(message: errStr, isAlreadyConnected: true);
       }
 
       SnackbarService.error(errStr);
@@ -138,6 +163,19 @@ class MyQrCodeController extends GetxController {
     } finally {
       _isConnecting.value = false;
     }
+  }
+
+  Future<ConnectViaQrResult> _joinCommunityFromScan(String code) async {
+    final message = await _joinCommunity(code.trim());
+    _errorMessage.value = null;
+    if (Get.isRegistered<AllCommunityController>()) {
+      Get.find<AllCommunityController>().refreshCommunities();
+    }
+    Get.back();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SnackbarService.success(message);
+    });
+    return ConnectViaQrResult(message: message);
   }
 
   Future<void> saveQrToGallery(
@@ -157,9 +195,7 @@ class MyQrCodeController extends GetxController {
       );
       SnackbarService.success('QR code saved to gallery');
     } catch (e) {
-      SnackbarService.error(
-        e.toString().replaceFirst('Exception: ', ''),
-      );
+      SnackbarService.error(e.toString().replaceFirst('Exception: ', ''));
     } finally {
       _isSavingGallery.value = false;
     }

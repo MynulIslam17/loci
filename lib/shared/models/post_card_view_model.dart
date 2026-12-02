@@ -26,6 +26,11 @@ class PostPollOption {
   final double percentage;
   final List<PostVoter> voters;
 
+  /// Set when the option names a Loci business / a Google place.
+  final String? businessId;
+  final String? placeId;
+  final String? addedBy;
+
   const PostPollOption({
     required this.id,
     required this.text,
@@ -33,7 +38,13 @@ class PostPollOption {
     required this.voteCount,
     required this.percentage,
     this.voters = const [],
+    this.businessId,
+    this.placeId,
+    this.addedBy,
   });
+
+  /// The option names a business that can be opened.
+  bool get isLinked => businessId != null || placeId != null;
 }
 
 // ── ViewModel ─────────────────────────────────────────────────────────────────
@@ -75,10 +86,7 @@ class PostCardViewModel {
 
   /// Avatar to show on the card. Prefer the live session avatar for "my" posts
   /// so a profile-pic change updates the feed without a pull-to-refresh.
-  String resolvedUserImage({
-    String? currentUserId,
-    String? currentUserImage,
-  }) {
+  String resolvedUserImage({String? currentUserId, String? currentUserImage}) {
     if (currentUserId != null &&
         currentUserId.isNotEmpty &&
         authorId == currentUserId &&
@@ -88,6 +96,7 @@ class PostCardViewModel {
     }
     return userImage;
   }
+
   /// Options to show in the collapsed card preview (the full set lives behind
   /// "See all").
   ///
@@ -156,6 +165,9 @@ class PostCardViewModel {
               image: o.image,
               voteCount: o.voteCount,
               percentage: o.percentage,
+              businessId: o.businessId,
+              placeId: o.placeId,
+              addedBy: o.addedBy,
               voters: o.voters
                   .map(
                     (v) => PostVoter(
@@ -193,6 +205,8 @@ class PostCardViewModel {
                     id: o.optionId,
                     text: o.text,
                     image: o.image,
+                    businessId: o.businessId,
+                    placeId: o.placeId,
                     voteCount: o.voteCount,
                     percentage: o.percentage.toDouble(),
                     voters: o.voters

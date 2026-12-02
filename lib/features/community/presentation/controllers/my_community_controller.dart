@@ -61,6 +61,17 @@ class MyCommunityController extends GetxController {
     }
   }
 
+  /// Reloads the community whose load last failed (header Retry).
+  Future<void> retry() async {
+    final id = _activeFetchCommunityId;
+    if (id == null || id.isEmpty) return;
+    await fetchCommunity(id);
+  }
+
+  /// True when the header has nothing to show because the load failed.
+  bool get showLoadError =>
+      community.value == null && errorMessage.value != null && !isLoading.value;
+
   // -------------------------------------------------
   // REFRESH
   // -------------------------------------------------

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:loci/core/enums/community_role.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
-import 'package:loci/shared/widgets/custom_image_container.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
+import 'package:loci/features/community/presentation/widgets/community_avatar.dart';
 
 class CommunityCard extends StatelessWidget {
   final String title;
@@ -48,12 +48,7 @@ class CommunityCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   /// Community Avatar
-                  CustomCachedImage(
-                    width: 50,
-                    height: 50,
-                    isCircle: true,
-                    imageUrl: communityLogo,
-                  ),
+                  CommunityAvatar(name: title, imageUrl: communityLogo),
 
                   const SizedBox(width: 12),
 
@@ -131,7 +126,7 @@ class CommunityCard extends StatelessWidget {
 
               /// Description
               Text(
-                description,
+                communityCardDescription(description: description, role: role),
                 style: AppTextStyle.textSm(color: colorScheme.onSurfaceVariant),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -157,4 +152,30 @@ class CommunityCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The API fills every community's description with the same invitation
+/// ("Join the … community to participate in polls and stay updated!"). That
+/// reads wrong to someone who already owns or belongs to it, so for them the
+/// default invitation is swapped for text that fits their role. A custom
+/// description written by the owner is always shown as is.
+String communityCardDescription({
+  required String description,
+  required CommunityRole? role,
+}) {
+  final text = description.trim();
+  if (role == null || !_isDefaultInvitation(text)) return text;
+  return switch (role) {
+    CommunityRole.owner =>
+      'You manage this community. Post updates, offers and polls.',
+    _ => "You're a member. Catch up on polls, offers and updates.",
+  };
+}
+
+bool _isDefaultInvitation(String text) {
+  if (text.isEmpty) return true;
+  return RegExp(
+    r'^join\b.*\bcommunity\b.*\bparticipate in polls\b',
+    caseSensitive: false,
+  ).hasMatch(text);
 }

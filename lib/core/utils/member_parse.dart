@@ -12,3 +12,15 @@ String formatMembers(dynamic count) {
     return value.toString();
   }
 }
+
+/// "Member" for exactly one, otherwise "Members".
+String memberNoun(dynamic count) {
+  final int value = count is int
+      ? count
+      : int.tryParse(count?.toString() ?? '') ?? 0;
+  return value == 1 ? 'Member' : 'Members';
+}
+
+/// "1 member", "3 members", "1.2K members".
+String memberCountLabel(dynamic count) =>
+    '${formatMembers(count)} ${memberNoun(count).toLowerCase()}';

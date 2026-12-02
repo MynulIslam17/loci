@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/utils/dialog_helper.dart';
 import 'package:loci/core/enums/community_role.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/community/presentation/controllers/community_screen_controller.dart';
@@ -41,7 +42,7 @@ class _CommunityScreenState extends State<CommunityScreen>
       CommunityScreenController(),
       tag: CommunityScreen._controllerTag,
     );
-    _screen.bind(
+    _screen.configure(
       role: widget.role,
       communityId: widget.communityId,
       communityName: widget.communityName,
@@ -55,8 +56,19 @@ class _CommunityScreenState extends State<CommunityScreen>
       CommunityScreenController.tabCount,
       (_) => TextEditingController(),
     );
-    _screen.resetAllSearchFields(_searchControllers);
     _tabController.addListener(_onTabChanged);
+
+    // Loading resets shared controllers (community, feed, search) that other
+    // mounted screens observe. Doing that while this page is being built
+    // marked those Obx widgets dirty mid-build ("setState() or
+    // markNeedsBuild() called during build"), e.g. when opening a community
+    // during a back-swipe. The first frame is drawn off-screen at the start
+    // of the route transition, so starting right after it shows no stale data.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _screen.load();
+      _screen.resetAllSearchFields(_searchControllers);
+    });
   }
 
   void _onTabChanged() {
@@ -75,12 +87,48 @@ class _CommunityScreenState extends State<CommunityScreen>
     super.dispose();
   }
 
+  void _confirmLeave() {
+    showDeleteDialog(
+      context: context,
+      title: 'Leave community',
+      message:
+          "You'll stop seeing ${_screen.title}'s posts. You can join again "
+          'with its QR code.',
+      confirmLabel: 'Leave',
+      onDelete: () async {
+        if (await _screen.leaveCommunity() && mounted) Get.back();
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: context.colorScheme.surface,
-      appBar: CustomAppbar(title: _screen.title),
+      appBar: CustomAppbar(
+        title: _screen.title,
+        actions: [
+          if (widget.role == CommunityRole.member)
+            PopupMenuButton<String>(
+              tooltip: 'Community options',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (_) => _confirmLeave(),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'leave',
+                  child: Row(
+                    children: [
+                      Icon(Icons.logout_rounded, color: Colors.red, size: 20),
+                      SizedBox(width: 8),
+                      Text('Leave community'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
       body: CommunityScreenBody(
         screen: _screen,
         tabController: _tabController,

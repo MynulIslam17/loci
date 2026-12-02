@@ -18,6 +18,9 @@ class CommunityActivityCard extends StatelessWidget {
   final VoidCallback? onLikeTap;
   final VoidCallback? onCommentTap;
 
+  /// Author / community owner only; null hides the menu.
+  final VoidCallback? onDelete;
+
   const CommunityActivityCard({
     super.key,
     required this.profileImage,
@@ -31,6 +34,7 @@ class CommunityActivityCard extends StatelessWidget {
     this.activityContent,
     this.onLikeTap,
     this.onCommentTap,
+    this.onDelete,
   });
 
   @override
@@ -46,6 +50,7 @@ class CommunityActivityCard extends StatelessWidget {
             category: '',
             imagePath: profileImage,
             isModerator: isModerator,
+            onDelete: onDelete,
           ),
           const SizedBox(height: 12),
           ExpandableText(text: description, trimLines: 2),

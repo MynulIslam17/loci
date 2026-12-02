@@ -9,10 +9,12 @@ class CommunityScreenHeader extends StatelessWidget {
     super.key,
     required this.role,
     this.communityName,
+    this.appBarTitle,
   });
 
   final CommunityRole? role;
   final String? communityName;
+  final String? appBarTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -20,8 +22,11 @@ class CommunityScreenHeader extends StatelessWidget {
       child: Padding(
         padding: CommunityUi.headerPadding,
         child: role == CommunityRole.owner
-            ? const CommunityOwnerHeader()
-            : CommunityMemberHeader(fallbackName: communityName),
+            ? CommunityOwnerHeader(appBarTitle: appBarTitle)
+            : CommunityMemberHeader(
+                fallbackName: communityName,
+                appBarTitle: appBarTitle,
+              ),
       ),
     );
   }

@@ -8,6 +8,11 @@ class PollOptionModel {
   final int percentage;
   final List<VoterModel> voters;
 
+  /// Loci business / Google place the option names, when the backend
+  /// returns them (same keys as community poll options).
+  final String? businessId;
+  final String? placeId;
+
   const PollOptionModel({
     required this.optionId,
     required this.text,
@@ -15,7 +20,14 @@ class PollOptionModel {
     required this.voteCount,
     required this.percentage,
     required this.voters,
+    this.businessId,
+    this.placeId,
   });
+
+  static String? _idOf(Object? v) {
+    final id = v is Map ? (v['_id'] ?? v['id']) : v;
+    return id is String && id.isNotEmpty ? id : null;
+  }
 
   factory PollOptionModel.fromJson(Map<String, dynamic> json) =>
       PollOptionModel(
@@ -29,6 +41,8 @@ class PollOptionModel {
             .whereType<Map>()
             .map((e) => VoterModel.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
+        businessId: _idOf(json['businessId']),
+        placeId: _idOf(json['placeId']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -51,5 +65,7 @@ class PollOptionModel {
     voteCount: voteCount ?? this.voteCount,
     percentage: percentage ?? this.percentage,
     voters: voters ?? this.voters,
+    businessId: businessId,
+    placeId: placeId,
   );
 }

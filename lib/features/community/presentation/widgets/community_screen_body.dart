@@ -30,6 +30,7 @@ class CommunityScreenBody extends StatelessWidget {
         CommunityScreenHeader(
           role: screen.role,
           communityName: screen.communityName,
+          appBarTitle: screen.title,
         ),
         CommunityScreenTabBar(controller: tabController),
       ],
