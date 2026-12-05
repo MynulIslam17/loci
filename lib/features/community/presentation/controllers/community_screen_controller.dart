@@ -20,6 +20,7 @@ import 'package:loci/features/community/presentation/controllers/poll_question_c
 import 'package:loci/features/community/presentation/controllers/post_poll_option_controller.dart';
 import 'package:loci/features/community/presentation/controllers/vote_controller.dart';
 import 'package:loci/features/community/presentation/utils/community_comment_sheet.dart';
+import 'package:loci/features/community/presentation/utils/report_content_flow.dart';
 import 'package:loci/features/event/presentation/controllers/rsvp_controller.dart';
 import 'package:loci/shared/models/post_card_view_model.dart';
 import 'package:loci/shared/widgets/feed/poll_bottom_sheet.dart';
@@ -234,6 +235,27 @@ class CommunityScreenController extends GetxController {
     if (canDeletePost(post)) return true;
     if (me == null || option.addedBy != me) return false;
     return option.voters.every((v) => v.userId == me);
+  }
+
+  /// Anyone signed in may report someone else's post.
+  bool canReportPost(AnnouncementModel post) {
+    final me = _me;
+    final author = post.createdBy?.id;
+    return me != null && me.isNotEmpty && author != null && author != me;
+  }
+
+  Future<void> reportPost(String announcementId) async {
+    final context = Get.context;
+    if (context == null) return;
+    await reportCommunityContent(
+      context,
+      what: 'post',
+      send: (choice) => _service.reportAnnouncement(
+        announcementId,
+        reason: choice.reason.value,
+        description: choice.details,
+      ),
+    );
   }
 
   Future<bool> deletePost(String announcementId) async {

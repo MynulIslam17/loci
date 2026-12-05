@@ -27,6 +27,10 @@ class FeedTab extends StatefulWidget {
   final bool Function(AnnouncementModel post)? canDelete;
   final void Function(String postId)? onDelete;
 
+  /// Shows "Report post" for posts the user may report (not their own).
+  final bool Function(AnnouncementModel post)? canReport;
+  final void Function(String postId)? onReport;
+
   const FeedTab({
     super.key,
     required this.onCommentTap,
@@ -35,6 +39,8 @@ class FeedTab extends StatefulWidget {
     required this.onMentionSubmit,
     this.canDelete,
     this.onDelete,
+    this.canReport,
+    this.onReport,
   });
 
   @override
@@ -177,6 +183,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                 viewModel: viewModel,
                 onDelete: (widget.canDelete?.call(announcement) ?? false)
                     ? () => widget.onDelete?.call(announcement.id)
+                    : null,
+                onReport: (widget.canReport?.call(announcement) ?? false)
+                    ? () => widget.onReport?.call(announcement.id)
                     : null,
                 onLikeTap: (postId) {
                   _dismissMentionUi();

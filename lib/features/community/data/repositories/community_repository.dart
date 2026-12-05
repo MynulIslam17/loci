@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:loci/core/constants/app_url.dart';
 import 'package:loci/core/enums/acitivty_ref_type.dart';
 import 'package:loci/core/network/network_caller.dart';
@@ -321,6 +323,48 @@ class CommunityRepository {
     if (!res.isSuccess) throw CommunityApiException.from(res, fallback);
   }
 
+  Future<void> _report(
+    String url,
+    String reason,
+    String? description,
+    String fallback,
+  ) async {
+    final res = await _network.postRequest(
+      url: url,
+      body: {
+        'reason': reason,
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+      },
+    );
+    if (!res.isSuccess) throw CommunityApiException.from(res, fallback);
+  }
+
+  /// 409 `ALREADY_REPORTED` the second time; 400 `CANNOT_REPORT_OWN` for
+  /// your own post.
+  Future<void> reportAnnouncement(
+    String announcementId, {
+    required String reason,
+    String? description,
+  }) => _report(
+    AppUrl.reportAnnouncement(announcementId),
+    reason,
+    description,
+    'Could not send the report',
+  );
+
+  Future<void> reportComment(
+    String announcementId,
+    String commentId, {
+    required String reason,
+    String? description,
+  }) => _report(
+    AppUrl.reportAnnouncementComment(announcementId, commentId),
+    reason,
+    description,
+    'Could not send the report',
+  );
+
   /// Author, community owner or admin.
   Future<void> deleteAnnouncement(String announcementId) =>
       _delete(AppUrl.announcement(announcementId), 'Could not delete the post');
@@ -377,19 +421,19 @@ class CommunityRepository {
   }
 
   /// Loci businesses and Google places for a poll mention.
+  ///
+  /// Searches everywhere (businesses only, one row per business), best name
+  /// match first. [lat]/[lng] only rank nearby places higher: a place the
+  /// user visited in another city is still found by name.
   Future<Map<String, dynamic>> mentionSearch(
     String query, {
     int limit = 20,
-    String? location,
+    double? lat,
+    double? lng,
   }) async {
     final res = await _network.getRequest(
       url: AppUrl.mentionSearch,
-      queryParams: {
-        'search': query.trim(),
-        'limit': limit,
-        // "lat,lng" — biases Google results to places near the user.
-        if (location != null && location.isNotEmpty) 'location': location,
-      },
+      queryParams: mentionSearchParams(query, limit: limit, lat: lat, lng: lng),
     );
     if (!res.isSuccess || res.body is! Map<String, dynamic>) {
       throw CommunityApiException.from(
@@ -455,3 +499,20 @@ class CommunityRepository {
     return res.body!;
   }
 }
+
+/// Query for `GET /businesses/mention-search`: coordinates go as separate
+/// `lat`/`lng` numbers (both or neither).
+@visibleForTesting
+Map<String, dynamic> mentionSearchParams(
+  String query, {
+  int limit = 20,
+  double? lat,
+  double? lng,
+}) => {
+  'search': query.trim(),
+  'limit': limit,
+  if (lat != null && lng != null && lat.isFinite && lng.isFinite) ...{
+    'lat': lat.toStringAsFixed(5),
+    'lng': lng.toStringAsFixed(5),
+  },
+};

@@ -16,6 +16,9 @@ class UserPostHeader extends StatelessWidget {
   /// Shows a "Delete post" menu (with a confirm step) when set.
   final VoidCallback? onDelete;
 
+  /// Shows "Report post" in the same menu when set (posts by someone else).
+  final VoidCallback? onReport;
+
   const UserPostHeader({
     super.key,
     required this.fullName,
@@ -25,6 +28,7 @@ class UserPostHeader extends StatelessWidget {
     this.isModerator = false,
     this.imageCacheKey,
     this.onDelete,
+    this.onReport,
   });
 
   @override
@@ -90,30 +94,48 @@ class UserPostHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (onDelete != null)
+        if (onDelete != null || onReport != null)
           PopupMenuButton<String>(
             tooltip: 'Post options',
             padding: EdgeInsets.zero,
             icon: Icon(Icons.more_horiz, color: theme.onSurfaceVariant),
-            onSelected: (_) => showDeleteDialog(
-              context: context,
-              title: 'Delete post',
-              message:
-                  'Delete this post for everyone in the community? '
-                  'Its comments and votes are deleted too.',
-              onDelete: onDelete!,
-            ),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                    SizedBox(width: 8),
-                    Text('Delete post'),
-                  ],
+            onSelected: (action) {
+              if (action == 'report') {
+                onReport?.call();
+                return;
+              }
+              showDeleteDialog(
+                context: context,
+                title: 'Delete post',
+                message:
+                    'Delete this post for everyone in the community? '
+                    'Its comments and votes are deleted too.',
+                onDelete: onDelete!,
+              );
+            },
+            itemBuilder: (_) => [
+              if (onReport != null)
+                const PopupMenuItem(
+                  value: 'report',
+                  child: Row(
+                    children: [
+                      Icon(Icons.flag_outlined, size: 20),
+                      SizedBox(width: 8),
+                      Text('Report post'),
+                    ],
+                  ),
                 ),
-              ),
+              if (onDelete != null)
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                      SizedBox(width: 8),
+                      Text('Delete post'),
+                    ],
+                  ),
+                ),
             ],
           ),
       ],

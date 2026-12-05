@@ -21,6 +21,8 @@ class ActivityTab extends StatefulWidget {
     required this.onLikeTap,
     this.canDelete,
     this.onDelete,
+    this.canReport,
+    this.onReport,
     required this.onRsvp,
     this.onCancelRsvp,
   });
@@ -35,6 +37,10 @@ class ActivityTab extends StatefulWidget {
   /// Whether the viewer may delete a post (author or community owner).
   final bool Function(AnnouncementModel post)? canDelete;
   final void Function(String postId)? onDelete;
+
+  /// Shows "Report post" for posts the user may report (not their own).
+  final bool Function(AnnouncementModel post)? canReport;
+  final void Function(String postId)? onReport;
 
   @override
   State<ActivityTab> createState() => _ActivityTabState();
@@ -79,6 +85,9 @@ class _ActivityTabState extends State<ActivityTab>
             onLikeTap: () => widget.onLikeTap(activity.id),
             onDelete: (widget.canDelete?.call(activity) ?? false)
                 ? () => widget.onDelete?.call(activity.id)
+                : null,
+            onReport: (widget.canReport?.call(activity) ?? false)
+                ? () => widget.onReport?.call(activity.id)
                 : null,
             onCommentTap: () => widget.onCommentTap(activity.id),
             dateTime: formatDateTime(activity.createdAt),

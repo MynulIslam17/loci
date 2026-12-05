@@ -21,6 +21,9 @@ class CommunityActivityCard extends StatelessWidget {
   /// Author / community owner only; null hides the menu.
   final VoidCallback? onDelete;
 
+  /// Shows "Report post" in the post menu when set.
+  final VoidCallback? onReport;
+
   const CommunityActivityCard({
     super.key,
     required this.profileImage,
@@ -35,6 +38,7 @@ class CommunityActivityCard extends StatelessWidget {
     this.onLikeTap,
     this.onCommentTap,
     this.onDelete,
+    this.onReport,
   });
 
   @override
@@ -51,6 +55,7 @@ class CommunityActivityCard extends StatelessWidget {
             imagePath: profileImage,
             isModerator: isModerator,
             onDelete: onDelete,
+            onReport: onReport,
           ),
           const SizedBox(height: 12),
           ExpandableText(text: description, trimLines: 2),

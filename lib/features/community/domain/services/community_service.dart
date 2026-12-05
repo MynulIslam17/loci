@@ -253,12 +253,14 @@ class CommunityService {
   Future<List<BrowseBusinessModel>> mentionSearch(
     String query, {
     int limit = 20,
-    String? location,
+    double? lat,
+    double? lng,
   }) async {
     final body = await _repository.mentionSearch(
       query,
       limit: limit,
-      location: location,
+      lat: lat,
+      lng: lng,
     );
     final data = body['data'];
     final list = data is List
@@ -311,6 +313,28 @@ class CommunityService {
 
   Future<void> deleteComment(String announcementId, String commentId) =>
       _repository.deleteComment(announcementId, commentId);
+
+  Future<void> reportAnnouncement(
+    String announcementId, {
+    required String reason,
+    String? description,
+  }) => _repository.reportAnnouncement(
+    announcementId,
+    reason: reason,
+    description: description,
+  );
+
+  Future<void> reportComment(
+    String announcementId,
+    String commentId, {
+    required String reason,
+    String? description,
+  }) => _repository.reportComment(
+    announcementId,
+    commentId,
+    reason: reason,
+    description: description,
+  );
 
   Future<void> deletePollOption(String announcementId, String optionId) =>
       _repository.deletePollOption(announcementId, optionId);

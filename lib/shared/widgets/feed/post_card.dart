@@ -23,6 +23,9 @@ class PostCardWidget extends StatelessWidget {
   /// Author / community owner only; null hides the "Delete post" menu.
   final VoidCallback? onDelete;
 
+  /// Shows "Report post" in the post menu when set.
+  final VoidCallback? onReport;
+
   // Mention field — text changes & submit
   final void Function(String postId, String query)? onMentionChanged;
   final Future<void> Function(String postId, BrowseBusinessModel business)?
@@ -57,6 +60,7 @@ class PostCardWidget extends StatelessWidget {
     this.onCommentTap,
     this.onClickPoll,
     this.onDelete,
+    this.onReport,
     this.onMentionChanged,
     this.onMentionSubmit,
     this.mentionIncludePlaces = false,
@@ -111,6 +115,7 @@ class PostCardWidget extends StatelessWidget {
               imageCacheKey: headerCacheKey,
               isModerator: vm.isModerator,
               onDelete: onDelete,
+              onReport: onReport,
             ),
             const SizedBox(height: 8),
             ExpandableText(text: vm.text, trimLines: 2),

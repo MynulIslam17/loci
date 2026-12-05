@@ -17,12 +17,18 @@ class OffersTab extends StatefulWidget {
   final bool Function(AnnouncementModel post)? canDelete;
   final void Function(String postId)? onDelete;
 
+  /// Shows "Report post" for posts the user may report (not their own).
+  final bool Function(AnnouncementModel post)? canReport;
+  final void Function(String postId)? onReport;
+
   const OffersTab({
     super.key,
     required this.onCommentTap,
     required this.onLikeTap,
     this.canDelete,
     this.onDelete,
+    this.canReport,
+    this.onReport,
   });
 
   @override
@@ -76,6 +82,9 @@ class _OffersTabState extends State<OffersTab>
             onLikeTap: () => widget.onLikeTap(offer.id),
             onDelete: (widget.canDelete?.call(offer) ?? false)
                 ? () => widget.onDelete?.call(offer.id)
+                : null,
+            onReport: (widget.canReport?.call(offer) ?? false)
+                ? () => widget.onReport?.call(offer.id)
                 : null,
           );
         },

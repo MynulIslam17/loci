@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:get/get.dart';
 import 'package:loci/features/browse_business/data/models/browse_business_model.dart';
 import 'package:loci/features/community/domain/services/community_service.dart';
+import 'package:loci/features/location/data/services/location_service.dart';
 import 'package:loci/shared/models/pagination_model.dart';
 
 /// One-state-at-a-time view of the search:
@@ -31,8 +32,8 @@ class SearchBusinessController extends GetxController {
   Timer? _debounce;
   final currentQuery = ''.obs;
 
-  /// Community polls: typed searches also return Google places not on Loci
-  /// (`GET /businesses/mention-search`). Home keeps Loci businesses only.
+  /// Poll options (Home and Community): typed searches also return Google
+  /// places not on Loci (`GET /businesses/mention-search`), from anywhere.
   /// The empty-query defaults are Loci businesses either way.
   bool includePlaces = false;
 
@@ -151,11 +152,16 @@ class SearchBusinessController extends GetxController {
 
     try {
       if (includePlaces && query.isNotEmpty) {
-        // Not paginated: one list, Loci businesses first.
-        // No `location`: sending "lat,lng" made the backend return US
-        // places for a Dhaka user (format undocumented). Without it the
-        // backend already biases to the user's area.
-        final results = await _service.mentionSearch(query);
+        // Not paginated: one list, best name match first. The user's
+        // location (only if already allowed) ranks nearby places higher; it
+        // never hides a place in another city.
+        final here = await LocationService.instance.nearbyPositionIfAllowed();
+        if (query != currentQuery.value) return;
+        final results = await _service.mentionSearch(
+          query,
+          lat: here?.latitude,
+          lng: here?.longitude,
+        );
         if (query != currentQuery.value) return;
         businesses.assignAll(results);
         _meta.value = null;
