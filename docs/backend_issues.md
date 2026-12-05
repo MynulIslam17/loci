@@ -1,85 +1,83 @@
-# Loci: open backend issues (updated 2 Dec 2026)
+# Loci: open backend issues (updated 5 Dec 2026)
 
-Tested from the iOS app against the local API (`https://sushil6002.ssh.bd/api/v1`).
-Only open issues are listed. Fixed items are removed. The app side of the Community guide is done.
+Every backend problem found so far is fixed in the backend code (`Marcel-Backend`, branch
+`dev`, not committed yet). Each fix was tested on the local server with its own database and on
+the iOS simulator; the join links and notification taps were also tested on a real iPhone.
+Backend: `tsc` clean, **475 tests** pass. App: **488 tests** pass. Fixed items have been
+removed from this file.
+
+What is left can only be done on production or answered by the team.
 
 ---
 
-## 1. Mention search: show only businesses, near the user (P1)
+## 1. Deploy the fixes to production
 
-**Seen**
-- Google results include non-businesses:
-  - a road or block: `"C, Block, 7 N - S Rd"`
-  - residential buildings whose address is a plus code: `"Habib Monson DFD"`
-  - a government office in Columbus, Ohio, returned to a user in Dhaka (search `"Dodd"`)
-- `location` is not documented. Sending `location=23.78060,90.40740` (Dhaka, as `lat,lng`) returned US car washes for `"car wash"`. Without it, results are in Dhaka. The app currently does not send `location`.
+None of the fixes are on production yet. With the next backend release:
 
-**Please**
-1. Ask Google for businesses only (e.g. Places Text Search with `includedType` / `type=establishment`).
-2. Drop results whose types include `route`, `street_address`, `premise`, `subpremise`, `plus_code`, `locality`, `sublocality`, `neighborhood`, `administrative_area_level_*`, `postal_code`, `political` or `country`.
-3. Drop results with no `businessStatus`.
-4. Restrict results to a radius around the user; biasing alone isn't enough.
-5. Tell us the `location` format you expect (`lat,lng`? separate `lat` and `lng`? a city name?), or use the user's saved location.
-6. Return `types` / `primaryType` on each Google result.
-7. Apply the limit after filtering, so `limit=20` returns up to 20 real businesses.
+- **Environment:**
+  - Set `JOBS_ENABLED=false` on every server except the one that should run the cron jobs.
+    On 3 Dec a local server sharing the database wrote to a real subscription
+    (`iap-reconcile synced 1 subscription(s)`).
+  - The other new settings are in `.env.example`, and their defaults work:
+    `COMMUNITY_JOIN_LINK_BASE`, `IOS_APP_IDS`, `ANDROID_PACKAGE_NAME`,
+    `ANDROID_SHA256_CERT_FINGERPRINTS`, `APP_STORE_URL`, `APP_STORE_ID`, `PLAY_STORE_URL`.
+- **Indexes:**
+  - Build the new unique index on reports. Mongoose builds it automatically
+    (`autoIndex`); if that is off, create it by hand.
+  - Build the TTL index on the new `businessnamelocks` collection, the same way.
+  - Confirm these unique indexes exist: `businesses.googlePlaceId` (sparse) and
+    `communities.business`.
+- **Migrations:** run both scripts as a dry run first, read what they would change, then run
+  them with `--apply`:
+  - `npx ts-node -r tsconfig-paths/register scripts/backfill-poll-option-businesses.ts`
+  - `npx ts-node scripts/migrate-apple-relay-names.ts`
 
-**App today:** hides Google results that are clearly addresses: the name is the start of its own address, the name is a plus code, or the name has no letters. Loci businesses are never hidden. This is only a safety net; the filtering belongs in the backend.
+  Both were checked on the local database: they changed only the rows they should, and a
+  second run changed nothing.
+- **Older routes:** these work on local but return `Route … not found` on production. They
+  arrive with this deploy:
+  - `DELETE /community-announcements/:id/poll-options/:optionId`
+  - `DELETE /questions/:id/poll-options/:optionId`
+  - `DELETE /communities/:id/members/me`
+  - `GET /communities/:id/preview`
+- **App:** older app builds keep working with every change. Release builds use production and
+  debug builds use the local server (see the README, "Backend: local or production").
 
-## 2. Home polls (`/questions`): same contract as Community polls (P1)
+## 2. Join links from the phone camera (production domain and signing)
 
-The app already sends and reads these fields on Home polls.
+The app opens `https://lociapp.io/c/<code>` and `loci://c/<code>`, asks before joining, and
+waits for sign-in if needed. The backend now serves everything the domain needs (tested on
+local):
 
-1. `POST /questions/:id/poll-options` accepts `businessId` (Loci business) **or** `placeId` (Google place). Both at once → 422.
-2. Every response that includes options (list, details, add, vote) returns `businessId`, `placeId`, `isRegistered` and `addedBy` on each option.
-3. Check duplicates by `businessId` / `placeId`. A duplicate returns `400` with `code: "DUPLICATE_POLL_OPTION"`.
-4. **New:** `DELETE /questions/:id/poll-options/:optionId`. Today it returns `404 Route not found`. Rules:
-   - The question author can delete any option.
-   - The person who added an option can delete it only while nobody else has voted on it; otherwise `409` with `code: "OPTION_HAS_VOTES"`.
-5. Errors include a `code`, the same as Community.
+| Path | What it serves |
+|---|---|
+| `/.well-known/apple-app-site-association` | JSON for iOS: app `7CUZU6N28R.ui.neatboutique.jacobi`, links `/c/*` |
+| `/.well-known/assetlinks.json` | JSON for Android, once `ANDROID_SHA256_CERT_FINGERPRINTS` is set (404 until then) |
+| `/c/<code>` | Invitation page: "I have Loci" opens the app; the store button copies the invite, and the newly installed app offers to join it |
 
-## 3. Old poll options have no business link, which allows duplicates (P2)
+Tested on a real iPhone against the local server (5 Dec):
+- `loci://c/<code>` from the Camera joins with the app open or closed.
+- The invitation page in Safari: "I have Loci" opens the app and joins.
+- After the store button, a fresh install asks to paste and shows "Join community?".
 
-- Options added before the update (e.g. `"mean clean"`, `"spotless logistics"`) return `businessId: null, placeId: null`. The app can't open their business profile.
-- Because of this, the by-id duplicate check let the same business in twice. Adding `"mean clean"` (`businessId 6a7cbfbe0501c7099dcc7702`) to a poll that already had a text-only `"mean clean"` returned `201 Poll option added`. We removed the test duplicate.
+`https://lociapp.io/c/<code>` from the Camera can't be tested until the domain below is live.
 
-**Please**
-1. Backfill `businessId` on old options (Home and Community) where the name clearly matches one Loci business.
-2. Until the backfill is done, also count it as a duplicate when an existing option **without** an id has the same name (case-insensitive).
+Still to do on production:
 
-## 4. Richer place details for businesses not on Loci (P3)
+1. **Domain:** route `lociapp.io/.well-known/*` and `lociapp.io/c/*` to the backend, or point
+   the domain at it. Apple needs HTTPS with no redirect.
+2. **Store links:** set `APP_STORE_URL` and `APP_STORE_ID` (the Smart App Banner) once the
+   app is in the App Store, and `PLAY_STORE_URL` for Google Play.
+3. **Android:** set `ANDROID_SHA256_CERT_FINGERPRINTS` to the app-signing key's SHA-256
+   (Play Console → App integrity).
 
-`GET /places/:placeId/details` returns only `name`, `address` and `coordinates`. The app's "Not on Loci yet" business page would be much better with:
-- `phone`
-- `website`
-- `category`
-- `rating` and `userRatingCount`
-- `openingHours`
-- 1–3 `photos` (proxied URLs)
+## 3. Questions for the team
 
-Mention-search Google results also have `logo: null`; one photo there would help. Until then, the page links to Google Maps for photos, hours and reviews.
-
-## 5. Explore Activities (events, routes, raffles): open items after the update
-
-Checked on local on 2 Dec. **Working:**
-- Publish and unpublish with `PATCH /:id {status}`.
-- Archive with `PATCH /:id/archive` (status becomes `cancelled`).
-- `DELETE /:id`.
-- `page`, `limit`, `search` and `meta.total` on rsvps, check-ins and participants (default `limit` 20).
-- The owner can see a draft raffle.
-- Update errors use the same `errors: {field: [..]}` shape as create.
-- Editing another business's activity returns `BUSINESS_ACCESS_DENIED`.
-
-**Still open**
-1. **Raffle dates aren't validated on update (bug).** `PATCH /raffles/:id` accepted `endDate` 2020-01-01, which is before `startDate`. With both `startDate: 5 Dec` and `endDate: 4 Dec` it also returned `200 Raffle updated`. Please reject `endDate <= startDate`, and probably an `endDate` in the past. (We restored our QA raffle.)
-2. **An archived activity can be republished.** After `PATCH /routes/:id/archive` (status `cancelled`), `PATCH /routes/:id {status:"published"}` returned `200` and made it live again. Is that intended? If not, block it, or add an explicit "unarchive".
-3. **`eventDate` and `eventTime` can disagree.** `PATCH /events/:id {eventDate}` alone left `eventTime` unchanged ("9:30 AM" while the date was 11:00 AM local), and the reverse is also true. Which field is the source of truth? Please keep them in sync, or derive `eventTime` from `eventDate`. (The app always sends both.)
-4. **Still need answers:**
-   - What happens to RSVPs, check-ins, raffle participants and raffles that use the activity as a task when it is deleted or archived?
-   - Does a raffle with `endDate` = start of 3 Dec (user's time zone) close at the start or at the end of 3 Dec?
-   - Is `reservation | walk_in | reservation_and_walk_in | private_booking` the full `availabilityType` list? The validator suggests yes.
-
-## 6. Questions
-
-1. Are all the new Community endpoints live on `https://api.lociapp.io`, or only on the local server? We have only tested local.
-2. The local server seems to use the live database (same businesses, posts and users). Is that right?
-3. Data quality from the first report: are the two `"betopta"` businesses duplicates? Has anything been done about random names (e.g. `smgpyft6kh`) on existing Apple "Hide my email" accounts?
+1. Is the `marcel` database on Atlas the production database? A local server was connected
+   to it until 3 Dec.
+2. **Are the two "betopta" businesses duplicates? If so, which one should stay?** We only
+   looked at the code; production data wasn't read or changed.
+   - The code fix stops new duplicates. It now also covers two "Create" requests sent at the
+     same instant (tested: four at once leave one business).
+   - Rows that already exist have to be merged by hand: move the community, members,
+     activities and poll links to the row that stays.
