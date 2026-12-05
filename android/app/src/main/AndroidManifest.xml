@@ -53,6 +53,26 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="loci" android:host="stripe-redirect" />
             </intent-filter>
+            <!-- Community join links. app_links reads them; Flutter's own
+                 deep linking is off (below) so it doesn't push the path as a
+                 route. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="loci" android:host="c" />
+            </intent-filter>
+            <!-- https://lociapp.io/c/<code>: opens the app directly once
+                 https://lociapp.io/.well-known/assetlinks.json lists this app
+                 (production). Until then Android offers the browser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="lociapp.io" android:pathPrefix="/c/" />
+                <data android:scheme="https" android:host="www.lociapp.io" android:pathPrefix="/c/" />
+            </intent-filter>
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
         </activity>
         <!-- Image cropper (profile / logo avatars) -->
         <activity

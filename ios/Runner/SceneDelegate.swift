@@ -10,6 +10,36 @@ import Stripe
 #endif
 
 class SceneDelegate: FlutterSceneDelegate {
+  /// A cold start's link or notification tap arrives only here, before the
+  /// plugins exist. Keep them for Dart (see AppDelegate.registerLaunchChannel).
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    if let url = connectionOptions.urlContexts.first?.url {
+      AppDelegate.launchLink = url.absoluteString
+    } else if let url = connectionOptions.userActivities
+      .first(where: { $0.activityType == NSUserActivityTypeBrowsingWeb })?.webpageURL {
+      AppDelegate.launchLink = url.absoluteString
+    }
+
+    if let userInfo = connectionOptions.notificationResponse?.notification.request.content.userInfo {
+      var data: [String: Any] = [:]
+      for (key, value) in userInfo {
+        guard let key = key as? String else { continue }
+        if let text = value as? String {
+          data[key] = text
+        } else if let number = value as? NSNumber {
+          data[key] = number.stringValue
+        }
+      }
+      AppDelegate.launchNotification = data
+    }
+
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+  }
+
   /// Custom URL scheme returns from Stripe (3DS / Link / bank apps) and Google Sign-In.
   override func scene(
     _ scene: UIScene,

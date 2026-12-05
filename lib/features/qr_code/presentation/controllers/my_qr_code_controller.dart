@@ -115,8 +115,9 @@ class MyQrCodeController extends GetxController {
     try {
       // A community poster's QR joins that community (same endpoint and code
       // as the Discover "Join" button); everything else is a person.
-      if (isCommunityJoinCode(code)) {
-        return await _joinCommunityFromScan(code);
+      final joinCode = communityJoinCodeFrom(code);
+      if (joinCode != null) {
+        return await _joinCommunityFromScan(joinCode);
       }
 
       final result = await _service.connectViaQr(code);
@@ -137,7 +138,7 @@ class MyQrCodeController extends GetxController {
           Get.find<NewChatController>().markStale();
         }
 
-        Get.back();
+        _closeScanner();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           SnackbarService.success(result.message);
         });
@@ -165,13 +166,18 @@ class MyQrCodeController extends GetxController {
     }
   }
 
+  /// Leaves the scanner after a successful scan. A plain `Get.back()` only
+  /// closes a snackbar when one is showing, which left the scanner open with
+  /// its camera stopped (a black square).
+  void _closeScanner() => Get.back(closeOverlays: true);
+
   Future<ConnectViaQrResult> _joinCommunityFromScan(String code) async {
     final message = await _joinCommunity(code.trim());
     _errorMessage.value = null;
     if (Get.isRegistered<AllCommunityController>()) {
       Get.find<AllCommunityController>().refreshCommunities();
     }
-    Get.back();
+    _closeScanner();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SnackbarService.success(message);
     });

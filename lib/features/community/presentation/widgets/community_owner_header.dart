@@ -13,6 +13,7 @@ import 'package:loci/features/community/presentation/widgets/community_ui_consta
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 import 'package:loci/shared/widgets/qrcode_maker.dart';
+import 'package:loci/features/community/domain/community_qr_code.dart';
 
 class CommunityOwnerHeader extends StatelessWidget {
   const CommunityOwnerHeader({super.key, this.appBarTitle});
@@ -89,7 +90,7 @@ class CommunityOwnerHeader extends StatelessWidget {
                     }
                     CustomQrCode.show(
                       context,
-                      data: qrCode,
+                      data: communityJoinUrl(qrCode),
                       title: communityName,
                       subtitle: 'Scan this QR code to join $communityName',
                       appName: 'Loci',
