@@ -41,6 +41,7 @@ class IapEvent {
     this.purchase,
     this.products = const <ProductDetails>[],
     this.message,
+    this.reason,
     this.error,
   });
 
@@ -49,5 +50,8 @@ class IapEvent {
   final PurchaseDetails? purchase;
   final List<ProductDetails> products;
   final String? message;
+
+  /// Server rejection reason for [IapEventType.verificationFailed].
+  final String? reason;
   final Object? error;
 }

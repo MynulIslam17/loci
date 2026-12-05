@@ -43,7 +43,10 @@ class SubscriptionRepository {
         : envelope['message']?.toString();
     return VerifyResult(
       kind,
-      message: res.isSuccess ? serverMessage : (serverMessage ?? res.errorMessage),
+      message: res.isSuccess
+          ? serverMessage
+          : (serverMessage ?? res.errorMessage),
+      reason: res.isSuccess ? null : envelope?['reason']?.toString(),
       subscription:
           kind == VerifyResultKind.success && data is Map<String, dynamic>
           ? MySubscriptionModel.fromJson(data)
@@ -51,14 +54,20 @@ class SubscriptionRepository {
     );
   }
 
-  /// `GET /subscriptions/my?businessId=` — owner-level subscription; any owned
-  /// business works. Throws on transport/server errors so callers can keep
-  /// the last known status ("network error ≠ free plan").
+  /// The account's subscription: `GET /subscriptions/me`. A server without
+  /// that route (404) is asked `GET /subscriptions/my?businessId=` instead;
+  /// any owned business works there. Throws on transport/server errors so
+  /// callers can keep the last known status ("network error ≠ free plan").
   Future<Map<String, dynamic>?> getMySubscription(String businessId) async {
-    final NetworkResponse res = await _network.getRequest(
-      url: AppUrl.mySubscription,
-      queryParams: <String, dynamic>{'businessId': businessId},
+    NetworkResponse res = await _network.getRequest(
+      url: AppUrl.mySubscriptionAccount,
     );
+    if (res.statusCode == 404) {
+      res = await _network.getRequest(
+        url: AppUrl.mySubscription,
+        queryParams: <String, dynamic>{'businessId': businessId},
+      );
+    }
     if (!res.isSuccess) {
       throw Exception(res.errorMessage ?? 'Failed to load subscription');
     }

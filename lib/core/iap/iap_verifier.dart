@@ -28,10 +28,14 @@ typedef IapPurchaseVerifier =
     Future<IapVerificationResult> Function(PurchaseDetails purchase);
 
 class IapVerificationResult {
-  const IapVerificationResult(this.status, {this.message});
+  const IapVerificationResult(this.status, {this.message, this.reason});
 
   final IapVerification status;
 
   /// User-facing server message (e.g. "linked to another Loci account").
   final String? message;
+
+  /// Machine-readable rejection reason from the server, e.g.
+  /// `ACCOUNT_MISMATCH` (see [PurchaseRejectionReasons]).
+  final String? reason;
 }
