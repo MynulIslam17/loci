@@ -810,6 +810,7 @@ class SubscriptionController extends GetxController
   ) {
     return IapVerificationResult(
       _toIapVerification(result.kind),
+      reason: result.reason,
       // Backend text is shown only when it's written for users; JWS /
       // certificate validation details go to the log.
       message: result.kind == VerifyResultKind.invalid
@@ -1159,10 +1160,7 @@ class SubscriptionController extends GetxController
         String message =
             event.message ?? SubscriptionMessages.purchaseUnverified;
         if (_isExistingSubscriptionReply(event.purchase, event.productId) &&
-            RegExp(
-              r'(another|different).*account',
-              caseSensitive: false,
-            ).hasMatch(message)) {
+            isAccountMismatch(reason: event.reason, message: message)) {
           message = SubscriptionMessages.storeAccountUsedElsewhere(
             isIOS: _platform == StorePlatform.apple,
           );
@@ -1631,4 +1629,18 @@ class SubscriptionController extends GetxController
     _iapService.dispose();
     super.onClose();
   }
+}
+
+/// Whether a verify rejection means the store purchase belongs to another Loci
+/// account. Uses the server's `reason`; older servers only say it in the
+/// message text.
+@visibleForTesting
+bool isAccountMismatch({String? reason, String? message}) {
+  if (reason != null && reason.isNotEmpty) {
+    return reason == PurchaseRejectionReasons.accountMismatch;
+  }
+  return RegExp(
+    r'(another|different).*account',
+    caseSensitive: false,
+  ).hasMatch(message ?? '');
 }

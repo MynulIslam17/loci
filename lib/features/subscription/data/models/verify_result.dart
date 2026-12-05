@@ -11,6 +11,19 @@ abstract final class SubscriptionErrorCodes {
   static const String businessAccessDenied = 'BUSINESS_ACCESS_DENIED';
 }
 
+/// `reason` sent next to `code: INVALID_PURCHASE` by `POST /subscriptions/verify`.
+abstract final class PurchaseRejectionReasons {
+  static const String expired = 'EXPIRED';
+  static const String revoked = 'REVOKED';
+  static const String billingIssue = 'BILLING_ISSUE';
+
+  /// The store purchase belongs to a different Loci account.
+  static const String accountMismatch = 'ACCOUNT_MISMATCH';
+  static const String environmentMismatch = 'ENVIRONMENT_MISMATCH';
+  static const String unsupportedProduct = 'UNSUPPORTED_PRODUCT';
+  static const String notVerified = 'NOT_VERIFIED';
+}
+
 /// Outcome of `POST /subscriptions/verify`, mapped by HTTP status + `code`.
 enum VerifyResultKind {
   /// 200 — verified, access granted. Finish the store transaction.
@@ -27,10 +40,14 @@ enum VerifyResultKind {
 }
 
 class VerifyResult {
-  const VerifyResult(this.kind, {this.message, this.subscription});
+  const VerifyResult(this.kind, {this.message, this.subscription, this.reason});
 
   final VerifyResultKind kind;
   final String? message;
+
+  /// [PurchaseRejectionReasons] value for an [VerifyResultKind.invalid]
+  /// answer; null from servers that don't send it.
+  final String? reason;
   final MySubscriptionModel? subscription;
 
   bool get isDefinitive =>

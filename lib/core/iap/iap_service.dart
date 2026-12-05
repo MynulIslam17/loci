@@ -370,6 +370,7 @@ class IapService {
           productId: purchase.productID,
           purchase: purchase,
           message: result.message,
+          reason: result.reason,
         ),
       );
     } finally {
