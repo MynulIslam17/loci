@@ -36,6 +36,7 @@ class ActivityValidator {
     if (category == ActivityType.event) {
       if (eventDate == null) return 'Select event date';
       if (eventTime == null) return 'Select event time';
+      if (isEventStartInPast(eventDate, eventTime)) return eventInPastMessage;
     }
 
     // ROUTE
@@ -76,7 +77,10 @@ class ActivityValidator {
     return null;
   }
 
-  static String? _validateDescription(String description, {required int maxLength}) {
+  static String? _validateDescription(
+    String description, {
+    required int maxLength,
+  }) {
     final text = description.trim();
     if (text.isEmpty) return 'Description is required';
     if (text.length > maxLength) {
@@ -98,7 +102,8 @@ class ActivityValidator {
     final text = url?.trim() ?? '';
     if (text.isEmpty) return null;
     final uri = Uri.tryParse(text);
-    final isValid = uri != null &&
+    final isValid =
+        uri != null &&
         (uri.isScheme('http') || uri.isScheme('https')) &&
         uri.host.isNotEmpty;
     if (!isValid) return 'Enter a valid link starting with https://';
@@ -146,6 +151,7 @@ class ActivityValidator {
     required DateTime? eventDate,
     required TimeOfDay? eventTime,
     required bool hasBanner,
+    bool scheduleChanged = false,
     int descriptionMaxLength = 200,
   }) {
     final formError = _runEditFormValidation(formKey);
@@ -164,7 +170,30 @@ class ActivityValidator {
     if (!hasBanner) return 'Banner image is required';
     if (eventDate == null) return 'Select event date';
     if (eventTime == null) return 'Select event time';
+    // A past event can still be edited; only a new date or time must be ahead.
+    if (scheduleChanged && isEventStartInPast(eventDate, eventTime)) {
+      return eventInPastMessage;
+    }
     return null;
+  }
+
+  static const eventInPastMessage = 'Pick an event date and time in the future';
+
+  /// Whether [date] at [time] (local) is already over. The server refuses a
+  /// past start (with a few minutes' allowance), so the form says so first.
+  static bool isEventStartInPast(
+    DateTime date,
+    TimeOfDay time, {
+    DateTime? now,
+  }) {
+    final start = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    return start.isBefore(now ?? DateTime.now());
   }
 
   static String? validateRouteEdit({

@@ -254,6 +254,9 @@ class EventEditController extends GetxController {
         eventDate: selectedDate.value,
         eventTime: selectedTime.value,
         hasBanner: hasBanner,
+        scheduleChanged:
+            dateController.text != _initialData!['date'] ||
+            timeController.text != _initialData!['time'],
       ),
     )) {
       return;
@@ -263,6 +266,12 @@ class EventEditController extends GetxController {
 
     // PATCH: only send fields the user actually changed. Compare trimmed text
     // against the captured initial snapshot so unchanged values stay out.
+    final eventStart = eventStartToSave(
+      dateChanged: dateController.text != _initialData!['date'],
+      timeChanged: timeController.text != _initialData!['time'],
+      day: selectedDate.value,
+      time: selectedTime.value,
+    );
 
     final request = EventUpdateRequest(
       eventId: eventId,
@@ -295,15 +304,10 @@ class EventEditController extends GetxController {
       isPublic: isPublic.value != (_initialData!['isPublic'] as bool)
           ? isPublic.value
           : null,
-      eventTime: timeController.text != _initialData!['time']
-          ? timeController.text
-          : null,
-      eventDate: eventStartToSave(
-        dateChanged: dateController.text != _initialData!['date'],
-        timeChanged: timeController.text != _initialData!['time'],
-        day: selectedDate.value,
-        time: selectedTime.value,
-      ),
+      // The API needs both together: eventDate is the real start and eventTime
+      // its display text, so changing either one sends both.
+      eventTime: eventStart != null ? timeController.text : null,
+      eventDate: eventStart,
       banner: bannerImage.value,
     );
 
