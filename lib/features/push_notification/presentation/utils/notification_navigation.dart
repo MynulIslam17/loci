@@ -107,6 +107,9 @@ class NotificationNavigation {
       case NotificationType.questionAnswered:
         Get.toNamed(AppRoutes.bottomNav);
         break;
+      case NotificationType.eventCancelled:
+      case NotificationType.raffleCancelled:
+      case NotificationType.routeCancelled:
       case NotificationType.communityMemberInvite:
       case NotificationType.unknown:
         break;

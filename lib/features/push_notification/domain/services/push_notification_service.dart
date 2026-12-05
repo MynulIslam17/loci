@@ -11,6 +11,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart'
     show NotificationResponse;
 import 'package:get/get.dart';
 import 'package:logger/logger.dart';
+import 'package:loci/core/services/launch_channel.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/push_notification/presentation/utils/notification_navigation.dart';
 import 'package:loci/features/push_notification/data/models/notification_payload.dart';
@@ -287,15 +288,56 @@ class PushNotificationService extends GetxService {
     // App launched from a terminated state by tapping a notification. An FCM
     // tray notification surfaces here; one we posted ourselves comes back as a
     // launch payload instead. The two are mutually exclusive per message.
-    _messaging.getInitialMessage().then((message) {
-      if (message != null) _handleTap(message);
-    });
-    LocalNotificationService.launchPayload().then((payload) {
-      if (payload != null) _routePayload(payload);
-    });
+    unawaited(_routeLaunchTap());
+  }
+
+  /// Routes the notification tap that started the app, once.
+  ///
+  /// On iOS (UIScene lifecycle) the tap reaches the scene delegate before the
+  /// plugins are registered. The scene delegate keeps it ([LaunchChannel]),
+  /// and that copy is checked first: `getInitialMessage()` can then never
+  /// complete (seen on an iPhone, 5 Dec), so waiting for it left the app on
+  /// Home. Firebase is still asked when the scene kept nothing, with a time
+  /// limit.
+  Future<void> _routeLaunchTap() async {
+    // Unawaited: an error here (Firebase or the local notification plugin
+    // not set up, as in tests) must not escape as an uncaught one.
+    try {
+      await _routeLaunchTapOnce();
+    } catch (e, st) {
+      _logger.w('Launch notification tap not routed: $e', stackTrace: st);
+    }
+  }
+
+  Future<void> _routeLaunchTapOnce() async {
+    final data = await LaunchChannel.takeLaunchNotification();
+    if (data != null) {
+      // A notification this app posted itself carries its data as `payload`.
+      final posted = data['payload'];
+      if (posted is String && posted.isNotEmpty) {
+        await _routePayload(posted);
+        return;
+      }
+      if (data['type'] != null) {
+        await _route(NotificationPayload(data));
+        return;
+      }
+    }
+
+    final local = await LocalNotificationService.launchPayload();
+    if (local != null) {
+      await _routePayload(local);
+      return;
+    }
+
+    final message = await _messaging
+        .getInitialMessage()
+        .timeout(const Duration(seconds: 3), onTimeout: () => null);
+    if (message != null) await _handleTap(message);
   }
 
   Future<void> _handleTap(RemoteMessage message) async {
+    debugPrint('[FCM] tap: type=${message.data['type']} route=${Get.currentRoute}');
     _logger.i('Push notification tapped: data=${message.data}');
     await _route(NotificationPayload.fromRemoteMessage(message));
   }
@@ -326,6 +368,7 @@ class PushNotificationService extends GetxService {
 
   Future<void> _route(NotificationPayload payload) async {
     if (!await _awaitNavigable()) {
+      debugPrint('[FCM] tap dropped: no navigable route (${Get.currentRoute})');
       _logger.w(
         'Gave up waiting for a navigable route; notification tap dropped.',
       );
@@ -335,6 +378,7 @@ class PushNotificationService extends GetxService {
       'Routing notification: type=${payload.type.name} '
       'conversationId=${payload.conversationId} from=${Get.currentRoute}',
     );
+    debugPrint('[FCM] tap: opening ${payload.type.name} from ${Get.currentRoute}');
     NotificationNavigation.openFromPayload(payload);
   }
 
