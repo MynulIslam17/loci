@@ -47,6 +47,44 @@ class LocationService {
     }
   }
 
+  Position? _nearby;
+  DateTime? _nearbyAt;
+
+  /// A rough position for search results "near me", or null.
+  ///
+  /// Never asks for permission (search shouldn't pop a dialog while the user
+  /// types): it only answers when location is already allowed. Uses the last
+  /// known fix, else one quick low-accuracy fix, and reuses it for 5 minutes.
+  Future<Position?> nearbyPositionIfAllowed() async {
+    final at = _nearbyAt;
+    if (_nearby != null &&
+        at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 5)) {
+      return _nearby;
+    }
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        return null;
+      }
+      final position =
+          await Geolocator.getLastKnownPosition() ??
+          await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.low,
+              timeLimit: Duration(seconds: 3),
+            ),
+          );
+      _nearby = position;
+      _nearbyAt = DateTime.now();
+      return position;
+    } catch (e) {
+      _logger.w('No nearby position for search: $e');
+      return null;
+    }
+  }
+
   /// Fetches the user's current GPS position with high accuracy.
   Future<Position?> getCurrentPosition() async {
     final hasPermission = await checkAndRequestPermission();

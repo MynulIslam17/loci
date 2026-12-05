@@ -47,4 +47,6 @@ abstract final class CommunityErrorCode {
   static const notAMember = 'NOT_A_MEMBER';
   static const activityNotShareable = 'ACTIVITY_NOT_SHAREABLE';
   static const subscriptionRequired = 'SUBSCRIPTION_REQUIRED';
+  static const alreadyReported = 'ALREADY_REPORTED';
+  static const cannotReportOwn = 'CANNOT_REPORT_OWN';
 }

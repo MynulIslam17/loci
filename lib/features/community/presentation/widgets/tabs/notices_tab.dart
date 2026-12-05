@@ -14,6 +14,8 @@ class NoticesTab extends StatefulWidget {
     required this.onLikeTap,
     this.canDelete,
     this.onDelete,
+    this.canReport,
+    this.onReport,
   });
 
   final void Function(String postId) onCommentTap;
@@ -22,6 +24,10 @@ class NoticesTab extends StatefulWidget {
   /// Whether the viewer may delete a post (author or community owner).
   final bool Function(AnnouncementModel post)? canDelete;
   final void Function(String postId)? onDelete;
+
+  /// Shows "Report post" for posts the user may report (not their own).
+  final bool Function(AnnouncementModel post)? canReport;
+  final void Function(String postId)? onReport;
 
   @override
   State<NoticesTab> createState() => _NoticesTabState();
@@ -67,6 +73,9 @@ class _NoticesTabState extends State<NoticesTab>
             onLikeTap: () => widget.onLikeTap(notice.id),
             onDelete: (widget.canDelete?.call(notice) ?? false)
                 ? () => widget.onDelete?.call(notice.id)
+                : null,
+            onReport: (widget.canReport?.call(notice) ?? false)
+                ? () => widget.onReport?.call(notice.id)
                 : null,
           );
         },

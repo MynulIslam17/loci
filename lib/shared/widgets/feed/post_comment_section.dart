@@ -36,6 +36,10 @@ class PostCommentSection extends StatelessWidget {
   final bool Function(CommentModel comment)? canDelete;
   final void Function(CommentModel comment)? onDelete;
 
+  /// Shows "Report comment" for comments the viewer may report.
+  final bool Function(CommentModel comment)? canReport;
+  final void Function(CommentModel comment)? onReport;
+
   const PostCommentSection({
     super.key,
     required this.comments,
@@ -50,6 +54,8 @@ class PostCommentSection extends StatelessWidget {
     this.onRetry,
     this.canDelete,
     this.onDelete,
+    this.canReport,
+    this.onReport,
   });
 
   Future<void> _send() async {
@@ -171,6 +177,10 @@ class PostCommentSection extends StatelessWidget {
                                       onDelete != null &&
                                       (canDelete?.call(comment) ?? false),
                                   onDelete: () => onDelete?.call(comment),
+                                  canReport:
+                                      onReport != null &&
+                                      (canReport?.call(comment) ?? false),
+                                  onReport: () => onReport?.call(comment),
                                   child: Container(
                                     padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
@@ -306,12 +316,16 @@ class _CommentPressable extends StatelessWidget {
     required this.comment,
     required this.canDelete,
     required this.onDelete,
+    required this.canReport,
+    required this.onReport,
     required this.child,
   });
 
   final CommentModel comment;
   final bool canDelete;
   final VoidCallback onDelete;
+  final bool canReport;
+  final VoidCallback onReport;
   final Widget child;
 
   Future<void> _showActions(BuildContext context) async {
@@ -342,6 +356,12 @@ class _CommentPressable extends StatelessWidget {
               title: const Text('Copy text'),
               onTap: () => Navigator.pop(sheet, 'copy'),
             ),
+            if (canReport)
+              ListTile(
+                leading: const Icon(Icons.flag_outlined),
+                title: const Text('Report comment'),
+                onTap: () => Navigator.pop(sheet, 'report'),
+              ),
             if (canDelete)
               ListTile(
                 leading: Icon(Icons.delete_outline, color: colors.error),
@@ -360,6 +380,8 @@ class _CommentPressable extends StatelessWidget {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: comment.content));
         SnackbarService.success('Comment copied');
+      case 'report':
+        onReport();
       case 'delete':
         await showDeleteDialog(
           context: context,
@@ -373,7 +395,9 @@ class _CommentPressable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      hint: canDelete ? 'Long press for options, including delete' : null,
+      hint: canDelete
+          ? 'Long press for options, including delete'
+          : (canReport ? 'Long press for options, including report' : null),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPress: () => _showActions(context),

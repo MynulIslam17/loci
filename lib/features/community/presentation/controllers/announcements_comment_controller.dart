@@ -147,6 +147,29 @@ class CommentController extends GetxController {
         Get.find<AnnouncementController>().communityOwnerUserId.value == me;
   }
 
+  /// Someone else's saved comment (not one still sending).
+  bool canReport(CommentModel comment) {
+    if (comment.id.isEmpty || comment.id.startsWith('local-')) return false;
+    final me = Get.isRegistered<AuthController>()
+        ? Get.find<AuthController>().userModel?.id
+        : null;
+    if (me == null || me.isEmpty) return false;
+    return comment.author.id.isNotEmpty && comment.author.id != me;
+  }
+
+  /// Throws [CommunityApiException] (e.g. `ALREADY_REPORTED`) on failure.
+  Future<void> reportComment({
+    required String postId,
+    required String commentId,
+    required String reason,
+    String? description,
+  }) => _service.reportComment(
+    postId,
+    commentId,
+    reason: reason,
+    description: description,
+  );
+
   /// Returns null on success, else the reason it failed.
   Future<String?> deleteComment({
     required String postId,

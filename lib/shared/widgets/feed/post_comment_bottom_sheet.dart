@@ -4,6 +4,7 @@ import 'package:loci/features/community/data/models/comment_model.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/community/presentation/controllers/announcements_comment_controller.dart';
+import 'package:loci/features/community/presentation/utils/report_content_flow.dart';
 import 'package:loci/features/home/presentation/controllers/home_comment_controller.dart';
 import 'package:loci/shared/widgets/feed/post_comment_section.dart';
 
@@ -99,6 +100,17 @@ class _AnnouncementCommentSheetState extends State<_AnnouncementCommentSheet> {
     if (error != null) SnackbarService.error(error);
   }
 
+  Future<void> _report(CommentModel comment) => reportCommunityContent(
+    context,
+    what: 'comment',
+    send: (choice) => _comments.reportComment(
+      postId: widget.postId,
+      commentId: comment.id,
+      reason: choice.reason.value,
+      description: choice.details,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final auth = Get.find<AuthController>();
@@ -116,6 +128,8 @@ class _AnnouncementCommentSheetState extends State<_AnnouncementCommentSheet> {
         onSendTap: _send,
         canDelete: _comments.canDelete,
         onDelete: _delete,
+        canReport: _comments.canReport,
+        onReport: _report,
       ),
     );
   }
