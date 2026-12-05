@@ -62,6 +62,46 @@ void main() {
     });
   });
 
+  group('join links', () {
+    test('the QR holds a Loci join link built from the code', () {
+      expect(
+        communityJoinUrl(' COMMUNITY-0A4EC9F7 '),
+        'https://lociapp.io/c/COMMUNITY-0A4EC9F7',
+      );
+    });
+
+    test('a scanned join link gives back its code', () {
+      for (final link in [
+        'https://lociapp.io/c/COMMUNITY-0A4EC9F7',
+        'https://lociapp.io/c/COMMUNITY-0A4EC9F7/',
+        'https://www.lociapp.io/c/COMMUNITY-0A4EC9F7?src=poster',
+        '  https://lociapp.io/c/COMMUNITY-0A4EC9F7 \n',
+      ]) {
+        expect(communityJoinCodeFrom(link), 'COMMUNITY-0A4EC9F7', reason: link);
+        expect(isCommunityJoinCode(link), isTrue, reason: link);
+      }
+    });
+
+    test('old posters with the plain code still work', () {
+      expect(
+        communityJoinCodeFrom(' COMMUNITY-0A4EC9F7 '),
+        'COMMUNITY-0A4EC9F7',
+      );
+    });
+
+    test('other sites and other Loci paths are not join links', () {
+      for (final link in [
+        'https://example.com/c/COMMUNITY-0A4EC9F7',
+        'https://lociapp.io/x/COMMUNITY-0A4EC9F7',
+        'https://lociapp.io/c/not-a-code',
+        'https://lociapp.io/c/',
+        'ftp://lociapp.io/c/COMMUNITY-0A4EC9F7',
+      ]) {
+        expect(communityJoinCodeFrom(link), isNull, reason: link);
+      }
+    });
+  });
+
   group('scanning in Connect', () {
     late _FakeQrService qr;
     late List<String> joined;
@@ -106,6 +146,19 @@ void main() {
       expect(result?.isAlreadyConnected, isFalse);
     });
 
+    testWidgets('a scanned join link joins with the code inside it', (
+      tester,
+    ) async {
+      final controller = await pumpController(tester);
+
+      await controller.connectViaQr('https://lociapp.io/c/COMMUNITY-0A4EC9F7');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+
+      expect(joined, ['COMMUNITY-0A4EC9F7']);
+      expect(qr.connectCalls, isEmpty);
+    });
+
     testWidgets('a personal code still connects people', (tester) async {
       final controller = await pumpController(tester);
 
@@ -133,6 +186,30 @@ void main() {
       expect(result?.isAlreadyConnected, isTrue);
       expect(qr.connectCalls, isEmpty);
     });
+
+    testWidgets(
+      'a successful join closes the scanner even while a snackbar is showing',
+      (tester) async {
+        final controller = await pumpController(tester);
+        Get.to(() => const Scaffold(body: Text('scanner')));
+        await tester.pumpAndSettle();
+        expect(find.text('scanner'), findsOneWidget);
+
+        Get.snackbar('Earlier', 'still showing');
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(Get.isSnackbarOpen, isTrue);
+
+        await controller.connectViaQr('COMMUNITY-0A4EC9F7');
+        await tester.pumpAndSettle(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+
+        // Before the fix, Get.back() only closed the snackbar and the scanner
+        // stayed open with its camera stopped (a black square).
+        expect(find.text('scanner'), findsNothing);
+        expect(joined, ['COMMUNITY-0A4EC9F7']);
+      },
+    );
 
     testWidgets('a failed join returns null so the camera restarts', (
       tester,

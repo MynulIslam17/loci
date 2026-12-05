@@ -18,6 +18,8 @@ dependencies:
 
   # Realtime chat
   socket_io_client: ^3.1.2
+  # Community join links (https://lociapp.io/c/<code>, loci://c/<code>).
+  app_links: ^6.4.1
 
   # UI & Styling
   cupertino_icons: ^1.0.8

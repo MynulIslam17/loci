@@ -25,5 +25,15 @@
 	<array>
 		<string>Default</string>
 	</array>
+
+	<!-- Community join links (https://lociapp.io/c/<code>). The App ID must
+	     have Associated Domains enabled in the developer portal, and the
+	     domain must serve /.well-known/apple-app-site-association (the
+	     backend's app-links routes) for iOS to open the app. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:lociapp.io</string>
+		<string>applinks:www.lociapp.io</string>
+	</array>
 </dict>
 </plist>

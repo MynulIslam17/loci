@@ -173,6 +173,12 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
         await _restartCamera();
       } else if (result == null) {
         await _restartCamera();
+      } else {
+        // Success closes the scanner. If the screen is still showing after
+        // that (nothing to go back to), turn the camera back on instead of
+        // leaving a black square.
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        await _restartCamera();
       }
     } on MobileScannerException {
       // Ignore stop/start races while processing a scan.

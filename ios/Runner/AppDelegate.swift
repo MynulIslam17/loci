@@ -48,6 +48,50 @@ import GoogleSignIn
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    registerLaunchChannel(engineBridge.pluginRegistry)
+  }
+
+  // MARK: Launch link / notification (UIScene cold start)
+
+  /// The link (`loci://…` or `https://lociapp.io/…`) that started the app, if any.
+  static var launchLink: String?
+
+  /// The data of the notification whose tap started the app, if any.
+  static var launchNotification: [String: Any]?
+
+  /// With the UIScene lifecycle, iOS hands the link or notification that
+  /// started the app to `scene(_:willConnectTo:options:)`, before plugins are
+  /// registered, so app_links and firebase_messaging never see it: a join
+  /// link opened the app without the join dialog, and a notification tap
+  /// opened Home (getInitialMessage() never completed). SceneDelegate stores
+  /// both here; Dart takes each once over `loci/launch`.
+  private func registerLaunchChannel(_ registry: FlutterPluginRegistry) {
+    guard let registrar = registry.registrar(forPlugin: "LociLaunchChannel") else { return }
+    let channel = FlutterMethodChannel(name: "loci/launch", binaryMessenger: registrar.messenger())
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "takeLaunchLink":
+        result(AppDelegate.launchLink)
+        AppDelegate.launchLink = nil
+      case "takeLaunchNotification":
+        result(AppDelegate.launchNotification)
+        AppDelegate.launchNotification = nil
+      case "pasteboardHasWebURL":
+        // Asks without reading, so iOS shows no "Allow Paste" prompt. Dart
+        // reads the clipboard (and iOS asks) only when a link is there: the
+        // invite the join page copied before sending the user to the store.
+        if #available(iOS 14.0, *) {
+          UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { found in
+            let hasURL = (try? found.get())?.contains(.probableWebURL) ?? false
+            DispatchQueue.main.async { result(hasURL) }
+          }
+        } else {
+          result(UIPasteboard.general.hasStrings)
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 
   override func application(

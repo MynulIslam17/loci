@@ -123,7 +123,21 @@
 				<string>com.googleusercontent.apps.339606588573-nf9lhkj2qo4555mt7j4rmr4hjhllrb34</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- Community join links: loci://c/<code> (read by app_links). -->
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>io.lociapp.join</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>loci</string>
+			</array>
+		</dict>
 	</array>
+	<!-- app_links handles incoming links; Flutter must not also push them as routes. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>GIDClientID</key>
 	<string>339606588573-nf9lhkj2qo4555mt7j4rmr4hjhllrb34.apps.googleusercontent.com</string>
 </dict>

@@ -1,3 +1,4 @@
+import 'package:loci/core/config/app_environment.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
@@ -8,11 +9,13 @@ import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/core/storage/hive_storage_service.dart';
 import 'package:loci/core/theme/app_theme.dart';
 import 'package:loci/core/utils/system_ui_config.dart';
+import 'package:loci/features/community/presentation/utils/community_link_handler.dart';
 import 'package:loci/features/push_notification/domain/services/push_notification_service.dart';
 import 'package:loci/routes/app_pages.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  debugPrint('[env] ${AppEnvironment.name} → ${AppEnvironment.apiBaseUrl}');
   await PushNotificationService.bootstrap();
 
   await GetStorage.init();
@@ -23,6 +26,7 @@ void main() async {
   Get.put<ConnectivityService>(ConnectivityService(), permanent: true);
   await SystemUiConfig.init();
   runApp(Loci());
+  CommunityLinkHandler.instance.start();
 }
 
 class Loci extends StatelessWidget {
@@ -51,6 +55,8 @@ class Loci extends StatelessWidget {
           initialBinding: AppBindings(),
           getPages: AppPages.pages,
           initialRoute: AppPages.initialRoutes,
+          routingCallback: (routing) =>
+              CommunityLinkHandler.instance.onRoute(routing?.current),
           builder: SystemUiConfig.wrapApp,
         );
       },

@@ -20,6 +20,7 @@ import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
 import 'package:loci/shared/widgets/app_image_picker.dart';
 import 'package:loci/shared/widgets/qrcode_maker.dart';
+import 'package:loci/features/community/domain/community_qr_code.dart';
 
 class MyBusinessProfile extends StatefulWidget {
   const MyBusinessProfile({super.key});
@@ -170,7 +171,7 @@ class _MyBusinessProfileState extends State<MyBusinessProfile> {
 
     CustomQrCode.show(
       context,
-      data: qr,
+      data: communityJoinUrl(qr),
       title: community.name.isNotEmpty ? community.name : 'Community QR',
       subtitle: 'Scan this QR code to join $communityName',
     );
