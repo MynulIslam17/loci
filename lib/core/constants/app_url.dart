@@ -1,10 +1,12 @@
+import 'package:loci/core/config/app_environment.dart';
+
 abstract class AppUrl {
-  /// base url=================================
-  //static const String baseUrl = "https://sushil6002.ssh.bd/api/v1"; //local
-  static const String baseUrl = "https://api.lociapp.io/api/v1"; //live
+  /// Backend root, chosen at build time (see AppEnvironment): debug and
+  /// profile builds use the local server, release builds use production.
+  static const String baseUrl = AppEnvironment.apiBaseUrl;
 
   // Socket.IO
-  static const String socketUrl = "https://api.lociapp.io";
+  static const String socketUrl = AppEnvironment.socketUrl;
 
   /// ========================auth===================================
 
@@ -119,6 +121,8 @@ abstract class AppUrl {
   static const String recentActivity = "$baseUrl/users/me/recent-activity";
 
   //------subscription
+  /// GET the signed-in account's subscription (no businessId).
+  static const String mySubscriptionAccount = "$baseUrl/subscriptions/me";
   static const String mySubscription =
       "$baseUrl/subscriptions/my"; // GET current; requires ?businessId=
   static const String subscriptionAccountToken =
@@ -178,6 +182,18 @@ abstract class AppUrl {
       "$baseUrl/community-members/$communityId/export";
   static String announcement(String announcementId) =>
       "$baseUrl/community-announcements/$announcementId";
+
+  /// POST — report a community post (`{reason, description?}`).
+  static String reportAnnouncement(String announcementId) =>
+      "$baseUrl/community-announcements/$announcementId/report";
+
+  /// POST — report a comment on a community post.
+  static String reportAnnouncementComment(
+    String announcementId,
+    String commentId,
+  ) =>
+      "$baseUrl/community-announcements/$announcementId/comments/$commentId/report";
+
   static String announcementCommentItem(
     String announcementId,
     String commentId,
