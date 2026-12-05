@@ -8,6 +8,12 @@ enum NotificationType {
   questionAnswered('question_answered'),
   eventRsvp('event_rsvp'),
   raffleCompleted('raffle_completed'),
+
+  /// An event, raffle or route the user was in was archived or deleted.
+  /// Nothing to open: the activity is gone or closed.
+  eventCancelled('event_cancelled'),
+  raffleCancelled('raffle_cancelled'),
+  routeCancelled('route_cancelled'),
   newMessage('new_message'),
   businessClaimSubmitted('business_claim_submitted'),
   businessClaimApproved('business_claim_approved'),
@@ -31,22 +37,22 @@ enum NotificationType {
 
   /// Tap opens another screen where the user can review or respond.
   bool get opensDetailScreen => switch (this) {
-        NotificationType.referralReceived ||
-        NotificationType.referralAccepted ||
-        NotificationType.referralRejected =>
-          true,
-        NotificationType.meetingRequest ||
-        NotificationType.meetingConfirmed ||
-        NotificationType.meetingRejected =>
-          true,
-        NotificationType.newMessage => true,
-        NotificationType.eventRsvp => true,
-        NotificationType.raffleCompleted => true,
-        NotificationType.businessClaimSubmitted ||
-        NotificationType.businessClaimApproved =>
-          true,
-        NotificationType.communityMemberInvite => false,
-        NotificationType.questionAnswered => true,
-        NotificationType.unknown => false,
-      };
+    NotificationType.referralReceived ||
+    NotificationType.referralAccepted ||
+    NotificationType.referralRejected => true,
+    NotificationType.meetingRequest ||
+    NotificationType.meetingConfirmed ||
+    NotificationType.meetingRejected => true,
+    NotificationType.newMessage => true,
+    NotificationType.eventRsvp => true,
+    NotificationType.raffleCompleted => true,
+    NotificationType.businessClaimSubmitted ||
+    NotificationType.businessClaimApproved => true,
+    NotificationType.eventCancelled ||
+    NotificationType.raffleCancelled ||
+    NotificationType.routeCancelled => false,
+    NotificationType.communityMemberInvite => false,
+    NotificationType.questionAnswered => true,
+    NotificationType.unknown => false,
+  };
 }

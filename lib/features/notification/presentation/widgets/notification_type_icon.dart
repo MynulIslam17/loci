@@ -56,6 +56,13 @@ class NotificationTypeIcon extends StatelessWidget {
         Colors.brown.shade50,
         Colors.brown.shade700,
       ),
+      NotificationType.eventCancelled ||
+      NotificationType.raffleCancelled ||
+      NotificationType.routeCancelled => (
+        Icons.event_busy_outlined,
+        Colors.red.shade50,
+        Colors.red.shade700,
+      ),
       NotificationType.unknown => (
         Icons.notifications_outlined,
         colorScheme.primaryContainer,
