@@ -42,13 +42,15 @@ class PlacesRepository {
   }
 
   /// `GET /places/{placeId}/details?sessionToken=` — resolves coordinates.
+  /// [full] adds phone, website, rating, hours and photos (`view=full`).
   Future<PlaceDetails> details({
     required String placeId,
     required String sessionToken,
+    bool full = false,
   }) async {
     final res = await _network.getRequest(
       url: AppUrl.placeDetails(placeId),
-      queryParams: {'sessionToken': sessionToken},
+      queryParams: {'sessionToken': sessionToken, if (full) 'view': 'full'},
     );
 
     if (!res.isSuccess || res.body == null) {

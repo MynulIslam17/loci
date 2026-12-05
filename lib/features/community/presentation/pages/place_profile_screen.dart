@@ -39,9 +39,10 @@ abstract final class PollOptionNavigation {
 }
 
 /// Profile page for a business that isn't on Loci yet, from Google Maps
-/// data (`GET /places/:placeId/details`: name, address, coordinates).
-/// Google's photos, hours and reviews open in Google Maps; the owner can
-/// claim it through the existing claim flow.
+/// data (`GET /places/:placeId/details?view=full`: address, phone, website,
+/// rating, opening hours and up to 3 photos). Reviews open in Google Maps;
+/// the owner can claim it through the existing claim flow. A place that is
+/// already a Loci business opens that profile instead.
 class PlaceProfileScreen extends StatefulWidget {
   const PlaceProfileScreen({
     super.key,
@@ -73,10 +74,20 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
     _loading.value = true;
     _failed.value = false;
     try {
-      _details.value = await Get.find<PlacesService>().details(
+      final details = await Get.find<PlacesService>().details(
         placeId: widget.placeId,
         sessionToken: const Uuid().v4(),
+        full: true,
       );
+      // Claimed on Loci since the option was added: show the real profile.
+      if (details.businessId != null && mounted) {
+        Get.offNamed(
+          AppRoutes.businessProfile,
+          arguments: {'businessId': details.businessId},
+        );
+        return;
+      }
+      _details.value = details;
     } catch (_) {
       _failed.value = true;
     } finally {
@@ -95,7 +106,13 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
   }
 
   /// Google Maps place page (app if installed, else browser).
-  Uri get _mapsUri => Uri.https('www.google.com', '/maps/search/', {
+  Uri get _mapsUri {
+    final fromGoogle = Uri.tryParse(_details.value?.googleMapsUri ?? '');
+    if (fromGoogle != null && fromGoogle.scheme == 'https') return fromGoogle;
+    return _searchUri;
+  }
+
+  Uri get _searchUri => Uri.https('www.google.com', '/maps/search/', {
     'api': '1',
     'query': _name,
     'query_place_id': widget.placeId,
@@ -107,9 +124,24 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
     'destination_place_id': widget.placeId,
   });
 
-  Future<void> _launch(Uri uri) async {
+  Future<void> _launch(
+    Uri uri, {
+    String failure = "Couldn't open Google Maps.",
+  }) async {
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok) SnackbarService.error("Couldn't open Google Maps.");
+    if (!ok) SnackbarService.error(failure);
+  }
+
+  void _call(String phone) => _launch(
+    Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'[^0-9+]'), '')),
+    failure: "Couldn't start a call.",
+  );
+
+  void _openWebsite(String website) {
+    final uri = Uri.tryParse(
+      website.startsWith('http') ? website : 'https://$website',
+    );
+    if (uri != null) _launch(uri, failure: "Couldn't open the website.");
   }
 
   Future<void> _claim() async {
@@ -157,6 +189,22 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
                           color: colors.onSurface,
                         ),
                       ),
+                      if (details?.typeLabel != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          details!.typeLabel!,
+                          style: AppTextStyle.textSm(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      if (details?.rating != null) ...[
+                        const SizedBox(height: 4),
+                        _RatingRow(
+                          rating: details!.rating!,
+                          count: details.ratingCount,
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       const _NotOnLociChip(),
                     ],
@@ -164,6 +212,10 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
                 ),
               ],
             ),
+            if (details != null && details.photos.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _PhotoStrip(photos: details.photos),
+            ],
             const SizedBox(height: 20),
             _InfoRow(
               icon: Icons.place_outlined,
@@ -183,6 +235,40 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
                 alignment: Alignment.centerLeft,
                 child: TextButton(onPressed: _load, child: const Text('Retry')),
               ),
+            if (details?.phone != null) ...[
+              const SizedBox(height: 12),
+              _InfoRow(
+                icon: Icons.phone_outlined,
+                child: _LinkText(
+                  details!.phone!,
+                  onTap: () => _call(details.phone!),
+                ),
+              ),
+            ],
+            if (details?.website != null) ...[
+              const SizedBox(height: 12),
+              _InfoRow(
+                icon: Icons.language_outlined,
+                child: _LinkText(
+                  details!.website!
+                      .replaceFirst(RegExp(r'^https?://(www\.)?'), '')
+                      .replaceFirst(RegExp(r'/$'), ''),
+                  onTap: () => _openWebsite(details.website!),
+                ),
+              ),
+            ],
+            if (details != null &&
+                (details.openNow != null ||
+                    details.weekdayHours.isNotEmpty)) ...[
+              const SizedBox(height: 12),
+              _InfoRow(
+                icon: Icons.schedule_outlined,
+                child: _OpeningHours(
+                  openNow: details.openNow,
+                  weekdayHours: details.weekdayHours,
+                ),
+              ),
+            ],
             if (_hasCoords) ...[
               const SizedBox(height: 14),
               ClipRRect(
@@ -236,7 +322,7 @@ class _PlaceProfileScreenState extends State<PlaceProfileScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Photos, opening hours and reviews are on Google Maps.',
+              'Reviews are on Google Maps.',
               style: AppTextStyle.textXs(color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 24),
@@ -329,6 +415,181 @@ class _InfoRow extends StatelessWidget {
         Expanded(
           child: Padding(padding: const EdgeInsets.only(top: 2), child: child),
         ),
+      ],
+    );
+  }
+}
+
+class _RatingRow extends StatelessWidget {
+  const _RatingRow({required this.rating, this.count});
+
+  final double rating;
+  final int? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Row(
+      children: [
+        const Icon(Icons.star_rounded, size: 16, color: Color(0xFFF5A623)),
+        const SizedBox(width: 3),
+        Text(
+          rating.toStringAsFixed(1),
+          style: AppTextStyle.textSm(
+            weight: FontWeight.w600,
+            color: colors.onSurface,
+          ),
+        ),
+        if (count != null && count! > 0) ...[
+          const SizedBox(width: 4),
+          Text(
+            '($count on Google)',
+            style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Up to 3 Google photos, each with its authors' names (Google requires it).
+class _PhotoStrip extends StatelessWidget {
+  const _PhotoStrip({required this.photos});
+
+  final List<PlacePhoto> photos;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return SizedBox(
+      height: 158,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: photos.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, i) {
+          final photo = photos[i];
+          return SizedBox(
+            width: 200,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    photo.url,
+                    width: 200,
+                    height: 136,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 200,
+                      height: 136,
+                      color: colors.surfaceContainerHighest,
+                      child: Icon(
+                        Icons.image_not_supported_outlined,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+                if (photo.attributions.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Photo: ${photo.attributions.join(', ')}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.textXs(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LinkText extends StatelessWidget {
+  const _LinkText(this.text, {required this.onTap});
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Text(
+        text,
+        style: AppTextStyle.textSm(color: context.colorScheme.primary),
+      ),
+    );
+  }
+}
+
+/// "Open now" / "Closed now", with the week's hours behind a tap.
+class _OpeningHours extends StatefulWidget {
+  const _OpeningHours({required this.openNow, required this.weekdayHours});
+
+  final bool? openNow;
+  final List<String> weekdayHours;
+
+  @override
+  State<_OpeningHours> createState() => _OpeningHoursState();
+}
+
+class _OpeningHoursState extends State<_OpeningHours> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final openNow = widget.openNow;
+    final status = openNow == null
+        ? 'Opening hours'
+        : (openNow ? 'Open now' : 'Closed now');
+    final statusColor = openNow == null
+        ? colors.onSurface
+        : (openNow ? const Color(0xFF2E7D32) : colors.error);
+    final canExpand = widget.weekdayHours.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: canExpand
+              ? () => setState(() => _expanded = !_expanded)
+              : null,
+          child: Row(
+            children: [
+              Text(
+                status,
+                style: AppTextStyle.textSm(
+                  weight: FontWeight.w600,
+                  color: statusColor,
+                ),
+              ),
+              if (canExpand)
+                Icon(
+                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 18,
+                  color: colors.onSurfaceVariant,
+                ),
+            ],
+          ),
+        ),
+        if (_expanded)
+          for (final line in widget.weekdayHours)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                line,
+                style: AppTextStyle.textSm(color: colors.onSurfaceVariant),
+              ),
+            ),
       ],
     );
   }
