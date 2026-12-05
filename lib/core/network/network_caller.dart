@@ -762,8 +762,11 @@ class NetworkCaller {
     return headers.map(
       (String key, String value) => MapEntry<String, String>(
         key,
-        const <String>{'authorization', 'cookie', 'x-refresh-token'}
-                .contains(key.toLowerCase())
+        const <String>{
+              'authorization',
+              'cookie',
+              'x-refresh-token',
+            }.contains(key.toLowerCase())
             ? '<redacted>'
             : value,
       ),

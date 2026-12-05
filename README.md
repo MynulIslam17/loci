@@ -16,6 +16,33 @@ Loci is a dynamic social media ecosystem designed specifically for businesses to
 - Networking Dashboard: Overview of contacts, referrals, and upcoming meetings.
 - Secure Authentication: Robust user and business verification using JWT.
 
+## Backend: local or production
+
+The API and Socket.IO addresses come from `lib/core/config/app_environment.dart`
+and are fixed at build time. `lib/core/constants/app_url.dart` is never edited by hand.
+
+| Build | Backend |
+| --- | --- |
+| `flutter run` (debug or profile) | local server, `http://127.0.0.1:6002` |
+| `flutter build ipa` / `appbundle` (release, also Codemagic) | production, `https://api.lociapp.io` |
+
+Override with a define file in `env/`, together with the keys file:
+
+```sh
+# local (the default for debug)
+flutter run --dart-define-from-file=api_keys.json --dart-define-from-file=env/local.json
+# a debug build against production
+flutter run --dart-define-from-file=api_keys.json --dart-define-from-file=env/production.json
+```
+
+The local address works as is on the iOS simulator. Other targets need it changed:
+`--dart-define=LOCI_LOCAL_ORIGIN=http://10.0.2.2:6002` (Android emulator) or
+`http://<your-mac-lan-ip>:6002` (a phone on the same Wi-Fi). The app prints the
+backend it uses at start: `[env] local → http://127.0.0.1:6002/api/v1`.
+
+The local backend needs its own `SERVER_BASE_URL=http://127.0.0.1:6002` (it signs
+photo and upload links with it) and `JOBS_ENABLED=false`.
+
 ## Local secrets (Maps API key)
 
 Compile-time keys stay out of git. After cloning:
