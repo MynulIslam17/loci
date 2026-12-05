@@ -24,7 +24,12 @@ class PlacesService {
   Future<PlaceDetails> details({
     required String placeId,
     required String sessionToken,
+    bool full = false,
   }) {
-    return _repository.details(placeId: placeId, sessionToken: sessionToken);
+    return _repository.details(
+      placeId: placeId,
+      sessionToken: sessionToken,
+      full: full,
+    );
   }
 }
