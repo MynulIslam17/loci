@@ -129,6 +129,14 @@ class DateParserHelper {
     return null;
   }
 
+  /// The last moment of [date]'s day, in [date]'s own time zone.
+  ///
+  /// Date range pickers return midnight at the START of the last day. A raffle
+  /// closes at its exact `endDate`, so sending that midnight would end it a day
+  /// early (and a one-day raffle would end the moment it starts).
+  static DateTime endOfDay(DateTime date) =>
+      DateTime(date.year, date.month, date.day, 23, 59, 59, 999);
+
   /// ✅ Check if two dates are the same day (ignores time)
   static bool isSameDay(DateTime? date1, DateTime? date2) {
     if (date1 == null || date2 == null) return false;

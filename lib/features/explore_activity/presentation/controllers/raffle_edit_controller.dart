@@ -163,7 +163,9 @@ class RaffleEditController extends GetxController {
 
   void updateDateRange(DateTime start, DateTime end) {
     startDate.value = start;
-    endDate.value = end;
+    // The picker gives midnight at the start of the last day; the raffle runs
+    // through the whole of that day.
+    endDate.value = DateParserHelper.endOfDay(end);
     _updateDateText();
     formVersion.value++;
   }

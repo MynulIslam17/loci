@@ -334,7 +334,9 @@ class CreateActivityController extends GetxController {
       }
       body.addAll({
         'startDate': raffleRange.value!.start.toUtc().toIso8601String(),
-        'endDate': raffleRange.value!.end.toUtc().toIso8601String(),
+        'endDate': DateParserHelper.endOfDay(
+          raffleRange.value!.end,
+        ).toUtc().toIso8601String(),
         'maxSupply': maxSupplyController.text.trim(),
         'raffleBundleName': couponTitleController.text.trim(),
         'tasks': jsonEncode(tasksPayload),
