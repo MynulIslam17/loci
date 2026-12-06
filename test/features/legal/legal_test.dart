@@ -53,6 +53,15 @@ void main() {
       expect((blocks[3] as LegalHeading).text, 'Section');
       expect((blocks[4] as LegalParagraph).text, 'Last');
     });
+
+    test('groups blocks under their heading; the title is left out', () {
+      final sections = groupLegalSections(
+        parseLegalText('# Title\n\nIntro\n\n## A\n- one\n\n## B\nText'),
+      );
+      expect(sections.map((s) => s.heading), [null, 'A', 'B']);
+      expect((sections[0].blocks.single as LegalParagraph).text, 'Intro');
+      expect((sections[1].blocks.single as LegalList).items, ['one']);
+    });
   });
 
   group('LegalRepository', () {
@@ -98,7 +107,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Privacy Policy'), findsOneWidget, reason: 'app bar');
+      expect(
+        find.text('Privacy Policy'),
+        findsNWidgets(2),
+        reason: 'app bar and page header',
+      );
       expect(find.text('Data'), findsOneWidget);
       expect(find.text('Email'), findsOneWidget);
     });
