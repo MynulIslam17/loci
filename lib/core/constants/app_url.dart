@@ -92,7 +92,15 @@ abstract class AppUrl {
   static const String getMyProfile = "$baseUrl/auth/me";
   static const String updateMyProfile = "$baseUrl/users/me";
   static const String changePassword = "$baseUrl/users/me/password"; // PATCH
-  static const String deleteAccount = "$baseUrl/users/me/delete"; // DELETE
+  /// POST `{reason?, feedback?}`: emails a 6-digit code to confirm deletion.
+  static const String requestAccountDeletion = "$baseUrl/users/me/delete";
+
+  /// POST `{code}`: schedules deletion in 30 days and signs out everywhere.
+  static const String confirmAccountDeletion =
+      "$baseUrl/users/me/delete/confirm";
+
+  /// GET (no sign-in needed): `privacy-policy`, `terms` or `about` text.
+  static String legal(String type) => "$baseUrl/legal/$type";
 
   ///-----------my qr code
   static const String myQrCode = "$baseUrl/connections/my-qr";

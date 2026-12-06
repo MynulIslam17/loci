@@ -555,6 +555,13 @@ class ProfileScreen extends StatelessWidget {
                             icon: Icons.description_outlined,
                             onTap: () => Get.toNamed(AppRoutes.terms),
                           ),
+                          const Divider(height: 1, indent: 56),
+                          _buildAccountTile(
+                            context: context,
+                            title: 'Privacy Policy',
+                            icon: Icons.privacy_tip_outlined,
+                            onTap: () => Get.toNamed(AppRoutes.privacyPolicy),
+                          ),
                         ],
                       ),
                     ),

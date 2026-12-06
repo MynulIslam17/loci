@@ -347,8 +347,17 @@ class MySearchDelegate extends SearchDelegate {
         subtitle: 'Read our terms of service',
         icon: Icons.description_outlined,
         category: _FeatureCategory.account,
-        keywords: const ['terms', 'tos', 'legal', 'policy'],
+        keywords: const ['terms', 'tos', 'legal'],
         onSelect: (ctx) => goToRoute(ctx, AppRoutes.terms),
+      ),
+      _FeatureEntry(
+        id: 'privacy_policy',
+        title: 'Privacy Policy',
+        subtitle: 'How Loci uses your data',
+        icon: Icons.privacy_tip_outlined,
+        category: _FeatureCategory.account,
+        keywords: const ['privacy', 'data', 'policy', 'legal', 'gdpr'],
+        onSelect: (ctx) => goToRoute(ctx, AppRoutes.privacyPolicy),
       ),
     ];
   }
