@@ -53,10 +53,10 @@ import 'package:loci/features/network/presentation/pages/referrals/referrals_scr
 import 'package:loci/features/network/presentation/pages/meetings/schedule_meeting_screen.dart';
 import 'package:loci/features/network/presentation/pages/referrals/send_new_referrals_screen.dart';
 import 'package:loci/features/onboarding/presentation/pages/onboarding_screen.dart';
-import 'package:loci/features/profile/presentation/pages/about_screen.dart';
 import 'package:loci/features/profile/presentation/pages/change_password_screen.dart';
 import 'package:loci/features/profile/presentation/pages/delete_account_screen.dart';
-import 'package:loci/features/profile/presentation/pages/terms_screen.dart';
+import 'package:loci/features/legal/data/legal_repository.dart';
+import 'package:loci/features/legal/presentation/pages/legal_screen.dart';
 import 'package:loci/features/raffles/presentation/pages/active_raffles_screen.dart';
 import 'package:loci/features/raffles/presentation/pages/raffles_details_screen.dart';
 import 'package:loci/features/splash/presentation/pages/splash_screen.dart';
@@ -337,9 +337,19 @@ abstract class AppPages {
       page: () => ChangePasswordScreen(),
       binding: ProfileBinding(),
     ),
-    GetPage(name: AppRoutes.about, page: () => AboutScreen()),
+    GetPage(
+      name: AppRoutes.about,
+      page: () => const LegalScreen(page: LegalPage.about),
+    ),
     GetPage(name: AppRoutes.settings, page: () => SettingsScreen()),
-    GetPage(name: AppRoutes.terms, page: () => TermsScreen()),
+    GetPage(
+      name: AppRoutes.terms,
+      page: () => const LegalScreen(page: LegalPage.terms),
+    ),
+    GetPage(
+      name: AppRoutes.privacyPolicy,
+      page: () => const LegalScreen(page: LegalPage.privacyPolicy),
+    ),
     GetPage(
       name: AppRoutes.deleteAccount,
       page: () => DeleteAccountScreen(),

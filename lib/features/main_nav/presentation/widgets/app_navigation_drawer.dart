@@ -38,6 +38,7 @@ class AppNavigationDrawer extends StatelessWidget {
     {'title': 'Business Profiles', 'icon': 'building'},
     {'title': 'Subscription', 'icon': 'qrown', 'requiresSubscription': true},
     {'title': 'About App', 'icon': 'about'},
+    {'title': 'Privacy Policy', 'icon': 'paper'},
     {'title': 'Settings', 'icon': 'setting'},
     {'title': 'Terms & Conditions', 'icon': 'paper'},
     {'title': 'Sign Out', 'icon': 'logout', 'isDanger': true},
@@ -396,6 +397,9 @@ class AppNavigationDrawer extends StatelessWidget {
 
       case 'Terms & Conditions':
         Get.toNamed(AppRoutes.terms);
+        break;
+      case 'Privacy Policy':
+        Get.toNamed(AppRoutes.privacyPolicy);
         break;
 
       case 'Settings':

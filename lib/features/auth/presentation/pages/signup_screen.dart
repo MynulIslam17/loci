@@ -164,6 +164,10 @@ class _SignupScreenState extends State<SignupScreen> {
     }
   }
 
+  void _handlePrivacyPolicy() {
+    Get.toNamed(AppRoutes.privacyPolicy);
+  }
+
   void _handleTermsAndConditions() {
     Get.toNamed(AppRoutes.terms);
   }
@@ -389,9 +393,17 @@ class _SignupScreenState extends State<SignupScreen> {
                               ),
                             ),
                             TextPart(
-                              text: " & Privacy Policy",
+                              text: " & ",
                               style: AppTextStyle.textXs(
                                 color: colors.onSurface,
+                              ),
+                            ),
+                            TextPart(
+                              onTap: _handlePrivacyPolicy,
+                              text: "Privacy Policy",
+                              style: AppTextStyle.textXs(
+                                color: colors.primary,
+                                weight: FontWeight.w600,
                               ),
                             ),
                           ],
