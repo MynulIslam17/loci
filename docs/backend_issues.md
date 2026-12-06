@@ -1,9 +1,9 @@
-# Loci: open backend issues (updated 5 Dec 2026)
+# Loci: open backend issues (updated 6 Dec 2026)
 
 Every backend problem found so far is fixed in the backend code (`Marcel-Backend`, branch
 `dev`, not committed yet). Each fix was tested on the local server with its own database and on
 the iOS simulator; the join links and notification taps were also tested on a real iPhone.
-Backend: `tsc` clean, **475 tests** pass. App: **488 tests** pass. Fixed items have been
+Backend: `tsc` clean, **490 tests** pass. App: **499 tests** pass. Fixed items have been
 removed from this file.
 
 What is left can only be done on production or answered by the team.
@@ -71,7 +71,24 @@ Still to do on production:
 3. **Android:** set `ANDROID_SHA256_CERT_FINGERPRINTS` to the app-signing key's SHA-256
    (Play Console → App integrity).
 
-## 3. Questions for the team
+## 3. Before publishing: legal pages and account deletion
+
+The app loads Privacy Policy, Terms and About from the backend (`GET /legal/:type`) and
+deletes accounts with an emailed code and 30 days to change your mind. Tested on local and
+the iOS simulator on 6 Dec. Still to do on production:
+
+1. **Fill in the legal text.** The built-in drafts have parts in [square brackets]: company
+   name and address, support email, minimum age (13 or 16), country, date, and the hosting
+   and email providers. Have them reviewed, then save each page with
+   `PATCH /admin/legal/<type>` (`privacy-policy`, `terms`, `about`).
+2. **Privacy Policy URL for the stores:** route `lociapp.io/privacy` (and `/terms`,
+   `/about`) to the backend, then enter `https://lociapp.io/privacy` in App Store Connect
+   and Google Play Console.
+3. **Account erasure:** the new hourly `account-erasure` job must run on exactly one
+   server (the one where `JOBS_ENABLED` is not `false`). Google Play also asks for an
+   account deletion web link; the app's own flow covers Apple.
+
+## 4. Questions for the team
 
 1. Is the `marcel` database on Atlas the production database? A local server was connected
    to it until 3 Dec.
