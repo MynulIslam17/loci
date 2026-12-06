@@ -68,13 +68,34 @@ class ProfileRepository {
     return res.body ?? const {};
   }
 
-  Future<void> deleteAccount(String password) async {
-    final res = await _network.deleteRequest(
-      url: AppUrl.deleteAccount,
-      body: {'password': password},
+  /// Emails a 6-digit code. Works for every account, including Google and
+  /// Apple sign-ins that have no password.
+  Future<Map<String, dynamic>> requestAccountDeletion({
+    String? reason,
+    String? feedback,
+  }) async {
+    final res = await _network.postRequest(
+      url: AppUrl.requestAccountDeletion,
+      body: {
+        'reason': ?reason,
+        if (feedback != null && feedback.trim().isNotEmpty)
+          'feedback': feedback.trim(),
+      },
     );
     if (!res.isSuccess) {
-      throw Exception(res.errorMessage ?? 'Failed to delete account');
+      throw Exception(res.errorMessage ?? 'Could not send the code');
     }
+    return res.body ?? const {};
+  }
+
+  Future<Map<String, dynamic>> confirmAccountDeletion(String code) async {
+    final res = await _network.postRequest(
+      url: AppUrl.confirmAccountDeletion,
+      body: {'code': code},
+    );
+    if (!res.isSuccess) {
+      throw Exception(res.errorMessage ?? 'Could not delete the account');
+    }
+    return res.body ?? const {};
   }
 }
