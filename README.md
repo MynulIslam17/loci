@@ -21,18 +21,15 @@ Loci is a dynamic social media ecosystem designed specifically for businesses to
 The API and Socket.IO addresses come from `lib/core/config/app_environment.dart`
 and are fixed at build time. `lib/core/constants/app_url.dart` is never edited by hand.
 
-| Build | Backend |
-| --- | --- |
-| `flutter run` (debug or profile) | local server, `http://127.0.0.1:6002` |
-| `flutter build ipa` / `appbundle` (release, also Codemagic) | production, `https://api.lociapp.io` |
-
-Override with a define file in `env/`, together with the keys file:
+Every build (debug, profile and release, also Codemagic) uses production,
+`https://api.lociapp.io`. To test against the local server, `http://127.0.0.1:6002`,
+add the local define file:
 
 ```sh
-# local (the default for debug)
+# production (the default)
+flutter run --dart-define-from-file=api_keys.json
+# local server
 flutter run --dart-define-from-file=api_keys.json --dart-define-from-file=env/local.json
-# a debug build against production
-flutter run --dart-define-from-file=api_keys.json --dart-define-from-file=env/production.json
 ```
 
 The local address works as is on the iOS simulator. Other targets need it changed:
