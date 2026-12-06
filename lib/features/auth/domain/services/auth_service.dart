@@ -1,3 +1,4 @@
+import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/data/models/user_model.dart';
 import 'package:loci/features/auth/data/repositories/auth_repository.dart';
 
@@ -53,6 +54,14 @@ class AuthService {
       token: token,
       refreshToken: refreshToken,
     );
+    // Signing in within the 30-day grace period cancels a scheduled account
+    // deletion (backend auth.service toAuthResponse); say so once.
+    if (inner['deletionCancelled'] == true) {
+      SnackbarService.success(
+        'Your account deletion has been cancelled.',
+        title: 'Welcome back',
+      );
+    }
     return (user: user, token: token);
   }
 
