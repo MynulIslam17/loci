@@ -62,48 +62,138 @@ List<LegalBlock> parseLegalText(String text) {
   return blocks;
 }
 
+/// Blocks grouped under their `## ` heading. Blocks before the first heading
+/// form the introduction (heading null).
+class LegalSection {
+  const LegalSection(this.heading, this.blocks);
+  final String? heading;
+  final List<LegalBlock> blocks;
+}
+
+List<LegalSection> groupLegalSections(List<LegalBlock> blocks) {
+  final sections = <LegalSection>[];
+  String? heading;
+  var current = <LegalBlock>[];
+  void close() {
+    if (heading != null || current.isNotEmpty) {
+      sections.add(LegalSection(heading, current));
+    }
+  }
+
+  for (final b in blocks) {
+    if (b is LegalTitle) continue; // the page header shows the title
+    if (b is LegalHeading) {
+      close();
+      heading = b.text;
+      current = [];
+    } else {
+      current.add(b);
+    }
+  }
+  close();
+  return sections;
+}
+
+/// The legal text as an introduction followed by one card per section.
 class LegalText extends StatelessWidget {
-  const LegalText(this.text, {super.key, this.skipTitle = false});
+  const LegalText(this.text, {super.key});
 
   final String text;
 
-  /// Leave out `# ` titles (the app bar already shows the page name).
-  final bool skipTitle;
+  @override
+  Widget build(BuildContext context) {
+    final sections = groupLegalSections(parseLegalText(text));
+    var number = 0;
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final section in sections)
+            if (section.heading == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+                child: _Blocks(section.blocks),
+              )
+            else
+              _SectionCard(number: ++number, section: section),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionCard extends StatelessWidget {
+  const _SectionCard({required this.number, required this.section});
+
+  final int number;
+  final LegalSection section;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
-    final body = AppTextStyle.textSm(color: colors.onSurfaceVariant);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.outline.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '$number',
+                  style: AppTextStyle.textXs(
+                    color: colors.primary,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  section.heading!,
+                  style: AppTextStyle.textMd(
+                    color: colors.onSurface,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _Blocks(section.blocks),
+        ],
+      ),
+    );
+  }
+}
+
+class _Blocks extends StatelessWidget {
+  const _Blocks(this.blocks);
+
+  final List<LegalBlock> blocks;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final body = AppTextStyle.textSm(
+      color: colors.onSurfaceVariant,
+    ).copyWith(height: 1.55);
     final children = <Widget>[];
-    for (final block in parseLegalText(text)) {
+    for (final block in blocks) {
       switch (block) {
-        case LegalTitle(:final text):
-          if (skipTitle) continue;
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                text,
-                style: AppTextStyle.textXl(
-                  color: colors.onSurface,
-                  weight: FontWeight.w700,
-                ),
-              ),
-            ),
-          );
-        case LegalHeading(:final text):
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(top: 16, bottom: 8),
-              child: Text(
-                text,
-                style: AppTextStyle.textLg(
-                  color: colors.onSurface,
-                  weight: FontWeight.w700,
-                ),
-              ),
-            ),
-          );
         case LegalParagraph(:final text):
           children.add(
             Padding(
@@ -115,25 +205,33 @@ class LegalText extends StatelessWidget {
           for (final item in items) {
             children.add(
               Padding(
-                padding: const EdgeInsets.only(bottom: 6, left: 4),
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('•  ', style: body),
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(top: 8, right: 10, left: 2),
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                     Expanded(child: Text(item, style: body)),
                   ],
                 ),
               ),
             );
           }
-          children.add(const SizedBox(height: 4));
+          children.add(const SizedBox(height: 2));
+        case LegalTitle() || LegalHeading():
+          break;
       }
     }
-    return SelectionArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
     );
   }
 }
