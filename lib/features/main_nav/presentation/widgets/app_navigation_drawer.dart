@@ -15,113 +15,92 @@ import 'package:loci/features/chat/presentation/widgets/chat_avatar.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/confirm_dialog.dart';
 
-/// Side navigation drawer for the main shell with modern, overflow-safe styling.
+/// Side navigation drawer for the main shell.
 ///
-/// Layout is pinned top and bottom:
-/// - Top: Modern elevated profile header with avatar, name, email, and role badge.
-/// - Middle: Scrollable list of sleek navigation cards with category icons.
-/// - Bottom: Pinned Sign Out action and app version label.
+/// - Top: a brand-coloured profile card (tap: the Profile tab).
+/// - Middle: menu items in titled, rounded groups that scroll if needed.
+/// - Bottom: a pinned Sign Out button.
 export 'package:loci/features/subscription/presentation/subscription_entry.dart'
     show subscriptionRouteFor;
+
+/// One drawer row: an SVG from assets/icons, or a Material icon.
+class _DrawerItem {
+  const _DrawerItem(this.title, {this.svg, this.icon});
+
+  final String title;
+  final String? svg;
+  final IconData? icon;
+}
+
+class _DrawerSection {
+  const _DrawerSection(this.label, this.items);
+
+  final String label;
+  final List<_DrawerItem> items;
+}
 
 class AppNavigationDrawer extends StatelessWidget {
   const AppNavigationDrawer({super.key});
 
-  /// Menu entries — title + icon asset name. Items flagged `isDanger`
-  /// (Sign Out) render in red and are pinned to the bottom.
-  static const List<Map<String, dynamic>> _menuItems = [
-    {'title': 'My QR-Code', 'icon': 'qr_code'},
-    {'title': 'Explore Routes', 'icon': 'map'},
-    {'title': 'Upcoming Events', 'icon': 'calander'},
-    {'title': 'Active Raffles', 'icon': 'rafel'},
-    {'title': 'Recent Activity', 'icon': 'paper'},
-    {'title': 'Business Profiles', 'icon': 'building'},
-    {'title': 'Subscription', 'icon': 'qrown', 'requiresSubscription': true},
-    {'title': 'About App', 'icon': 'about'},
-    {'title': 'Privacy Policy', 'icon': 'paper'},
-    {'title': 'Settings', 'icon': 'setting'},
-    {'title': 'Terms & Conditions', 'icon': 'paper'},
-    {'title': 'Sign Out', 'icon': 'logout', 'isDanger': true},
+  /// Subscription is listed for everyone: locked for members until their
+  /// business claim is approved (see [_buildTile]).
+  static const List<_DrawerSection> _sections = [
+    _DrawerSection('Explore', [
+      _DrawerItem('Explore Routes', svg: 'map'),
+      _DrawerItem('Upcoming Events', svg: 'calander'),
+      _DrawerItem('Active Raffles', svg: 'rafel'),
+      _DrawerItem('Business Profiles', svg: 'building'),
+    ]),
+    _DrawerSection('Your account', [
+      _DrawerItem('My QR-Code', svg: 'qr_code'),
+      _DrawerItem('Recent Activity', icon: Icons.history_rounded),
+      _DrawerItem('Subscription', svg: 'qrown'),
+      _DrawerItem('Settings', svg: 'setting'),
+    ]),
+    _DrawerSection('Legal & info', [
+      _DrawerItem('About App', svg: 'about'),
+      _DrawerItem('Privacy Policy', icon: Icons.privacy_tip_outlined),
+      _DrawerItem('Terms & Conditions', icon: Icons.description_outlined),
+    ]),
   ];
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colorScheme;
 
-    /// Everything except the pinned danger action (Sign Out) scrolls.
-    /// Subscription is listed for everyone — locked for members until their
-    /// business claim is approved (see [_buildTile]).
-    final scrollableItems = _menuItems
-        .where((item) => item['isDanger'] != true)
-        .toList();
-    final pinnedItems = _menuItems
-        .where((item) => item['isDanger'] == true)
-        .toList();
-
     return Drawer(
       backgroundColor: colors.surface,
       elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
+        borderRadius: BorderRadius.horizontal(right: Radius.circular(28)),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          /// ── 1. Modern Profile Header (Pinned) ───────────────────
           _buildHeader(context),
-
-          /// ── 2. Scrollable Navigation Menu ───────────────────────
           Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
               physics: const BouncingScrollPhysics(),
-              itemCount: scrollableItems.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 4),
-              itemBuilder: (context, index) =>
-                  _buildTile(context, scrollableItems[index]),
+              children: [
+                for (final section in _sections)
+                  _buildSection(context, section),
+              ],
             ),
           ),
-
-          /// ── 3. Pinned Bottom Actions (Sign Out & Version) ───────
-          if (pinnedItems.isNotEmpty) ...[
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(
-                  top: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.35),
-                    width: 1,
-                  ),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ...pinnedItems.map((item) => _buildTile(context, item)),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Loci App v1.0.0',
-                      style: AppTextStyle.textXs(
-                        color: colors.onSurfaceVariant.withValues(alpha: 0.45),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          _buildSignOut(context),
         ],
       ),
     );
   }
 
-  /// Top header showing current user avatar, name, email and role badge with zero-overflow safety.
+  /// Brand-coloured card with the user's avatar, name, email and role.
   Widget _buildHeader(BuildContext context) {
     final authController = Get.find<AuthController>();
     final colors = context.colorScheme;
     final topPadding = MediaQuery.paddingOf(context).top;
+    // White in light and dark mode: the card is always the brand teal.
+    const onBrand = Colors.white;
 
     return Obx(() {
       final user = authController.userModel;
@@ -129,106 +108,153 @@ class AppNavigationDrawer extends StatelessWidget {
           ? user!.name
           : 'Guest User';
       final userEmail = (user?.email ?? '').trim();
-      final role = user?.role;
 
-      return Container(
-        width: double.infinity,
-        padding: EdgeInsets.fromLTRB(18, topPadding + 16, 18, 18),
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh,
-          border: Border(
-            bottom: BorderSide(
-              color: colors.outlineVariant.withValues(alpha: 0.4),
-              width: 1,
-            ),
-          ),
-        ),
-        child: Row(
-          children: [
-            /// Avatar with rounded ring border
-            Container(
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: colors.primary.withValues(alpha: 0.6),
-                  width: 2,
-                ),
-              ),
-              child: ChatAvatar(
-                name: userName,
-                avatarUrl: user?.avatar,
-                size: 52,
-              ),
-            ),
-
-            const SizedBox(width: 14),
-
-            /// Name + Email + Role Badge (Wrapped in Expanded for zero-overflow)
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    userName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.textMd(
-                      color: colors.onSurface,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                  if (userEmail.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      userEmail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.textXs(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-
-                  /// Styled Role Badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: colors.primary.withValues(alpha: 0.25),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Text(
-                      _roleLabel(role),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.textXs(
-                        color: colors.primary,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+      return Padding(
+        padding: EdgeInsets.fromLTRB(12, topPadding + 10, 12, 8),
+        child: Material(
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.primary,
+                  Color.lerp(colors.primary, Colors.black, 0.25)!,
                 ],
               ),
             ),
-          ],
+            child: InkWell(
+              onTap: () => _handleItem(context, 'Profile'),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 16, 10, 16),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: onBrand.withValues(alpha: 0.85),
+                          width: 2,
+                        ),
+                      ),
+                      child: ChatAvatar(
+                        name: userName,
+                        avatarUrl: user?.avatar,
+                        size: 50,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            userName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.textMd(
+                              color: onBrand,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          if (userEmail.isNotEmpty) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              userEmail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyle.textXs(
+                                color: onBrand.withValues(alpha: 0.8),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: onBrand.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _roleLabel(user?.role),
+                              maxLines: 1,
+                              style: AppTextStyle.textXs(
+                                color: onBrand,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: onBrand.withValues(alpha: 0.8),
+                      semanticLabel: 'Open profile',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       );
     });
   }
 
-  /// Single drawer row with modern rounded card hover styling.
-  Widget _buildTile(BuildContext context, Map<String, dynamic> item) {
-    final isSubscription = item['title'] == 'Subscription';
-    if (isSubscription) {
+  /// A small uppercase label over a rounded card of rows.
+  Widget _buildSection(BuildContext context, _DrawerSection section) {
+    final colors = context.colorScheme;
+    final rows = <Widget>[];
+    for (var i = 0; i < section.items.length; i++) {
+      if (i > 0) {
+        rows.add(
+          Divider(
+            height: 1,
+            thickness: 1,
+            indent: 52,
+            endIndent: 12,
+            color: colors.outline.withValues(alpha: 0.5),
+          ),
+        );
+      }
+      rows.add(_buildTile(context, section.items[i]));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+            child: Text(
+              section.label.toUpperCase(),
+              style: AppTextStyle.textXs(
+                color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+                weight: FontWeight.w700,
+              ).copyWith(letterSpacing: 0.8),
+            ),
+          ),
+          Material(
+            color: colors.surfaceContainer,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: rows),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTile(BuildContext context, _DrawerItem item) {
+    if (item.title == 'Subscription') {
       // Reactive: unlocks the moment the role becomes business_owner, and
       // the badge follows the server-side plan (no request of its own).
       return Obx(() {
@@ -246,98 +272,127 @@ class AppNavigationDrawer extends StatelessWidget {
 
   Widget _buildTileBody(
     BuildContext context,
-    Map<String, dynamic> item, {
+    _DrawerItem item, {
     SubscriptionBadge? subscriptionBadge,
   }) {
     final colors = context.colorScheme;
-    final isDanger = item['isDanger'] ?? false;
     final bool locked = subscriptionBadge == SubscriptionBadge.locked;
-    final Color textColor = isDanger
-        ? Colors.red
-        : locked
-        ? colors.onSurfaceVariant
-        : colors.onSurface;
-    final Color iconColor = isDanger
-        ? Colors.red
-        : locked
-        ? colors.onSurfaceVariant
-        : colors.primary;
+    final Color textColor = locked ? colors.onSurfaceVariant : colors.onSurface;
+    final Color iconColor = locked ? colors.onSurfaceVariant : colors.primary;
 
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _handleItem(context, item['title']),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            children: [
-              /// Leading Icon Container
-              Container(
-                width: 36,
-                height: 36,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: isDanger
-                      ? Colors.red.withValues(alpha: 0.1)
-                      : colors.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: SvgPicture.asset(
-                  'assets/icons/${item["icon"]}.svg',
-                  colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+    return InkWell(
+      onTap: () => _handleItem(context, item.title),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: item.svg != null
+                  ? SvgPicture.asset(
+                      'assets/icons/${item.svg}.svg',
+                      width: 18,
+                      height: 18,
+                      colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+                    )
+                  : Icon(item.icon, size: 19, color: iconColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.textSm(
+                  color: textColor,
+                  weight: FontWeight.w500,
                 ),
               ),
+            ),
 
-              const SizedBox(width: 14),
-
-              /// Title (Wrapped in Expanded for zero-overflow)
-              Expanded(
-                child: Text(
-                  item['title'],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.textSm(
-                    color: textColor,
-                    weight: isDanger ? FontWeight.w600 : FontWeight.w500,
+            /// Locked for members; PRO / UPGRADE for owners once the
+            /// plan is known.
+            if (locked)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Icon(
+                  Icons.lock_outline_rounded,
+                  size: 17,
+                  color: colors.onSurfaceVariant,
+                  semanticLabel: 'Locked',
+                ),
+              )
+            else if (subscriptionBadge != null &&
+                subscriptionBadge != SubscriptionBadge.none)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: SubscriptionBadgeChip(
+                    key: ValueKey<SubscriptionBadge>(subscriptionBadge),
+                    badge: subscriptionBadge,
                   ),
                 ),
               ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: colors.onSurfaceVariant.withValues(alpha: 0.4),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-              /// Locked for members; PRO / UPGRADE for owners once the
-              /// plan is known.
-              if (locked)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Icon(
-                    Icons.lock_outline_rounded,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                    semanticLabel: 'Locked',
-                  ),
-                )
-              else if (subscriptionBadge != null &&
-                  subscriptionBadge != SubscriptionBadge.none)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: SubscriptionBadgeChip(
-                      key: ValueKey<SubscriptionBadge>(subscriptionBadge),
-                      badge: subscriptionBadge,
+  /// Pinned at the bottom, apart from the menu.
+  Widget _buildSignOut(BuildContext context) {
+    final colors = context.colorScheme;
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+        child: SizedBox(
+          width: double.infinity,
+          child: Material(
+            color: colors.error.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _handleItem(context, 'Sign Out'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SvgPicture.asset(
+                      'assets/icons/logout.svg',
+                      width: 18,
+                      height: 18,
+                      colorFilter: ColorFilter.mode(
+                        colors.error,
+                        BlendMode.srcIn,
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Sign Out',
+                      style: AppTextStyle.textSm(
+                        color: colors.error,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
-
-              /// Trailing Chevron
-              if (!isDanger)
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: colors.onSurfaceVariant.withValues(alpha: 0.35),
-                ),
-            ],
+              ),
+            ),
           ),
         ),
       ),
@@ -365,6 +420,10 @@ class AppNavigationDrawer extends StatelessWidget {
     final navController = Get.find<NavController>();
 
     switch (title) {
+      case 'Profile':
+        navController.changeIndex(4);
+        break;
+
       case "Recent Activity":
         Get.toNamed(AppRoutes.recentActivity);
         break;
