@@ -362,7 +362,9 @@ class SubscriptionSelectionView extends StatelessWidget {
                         style: AppTextStyle.textXs(color: colors.primary),
                       ),
                     Text(
-                      'You can change or cancel your subscription anytime from the App Store or Google Play.',
+                      Platform.isIOS
+                          ? 'You can change or cancel your subscription anytime in your App Store account settings.'
+                          : 'You can change or cancel your subscription anytime in Google Play.',
                       textAlign: TextAlign.center,
                       style: AppTextStyle.textXs(
                         color: colors.onSurfaceVariant,
