@@ -76,104 +76,119 @@ class _NewChatSheetState extends State<NewChatSheet> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.75;
+    final media = MediaQuery.of(context);
+    // Sits on top of the keyboard, so the search results stay visible while
+    // typing; never taller than the space left above it.
+    final keyboard = media.viewInsets.bottom;
+    final maxHeight = (media.size.height * 0.85)
+        .clamp(0.0, media.size.height - keyboard - media.padding.top - 24)
+        .toDouble();
+    final bottomInset = keyboard > 0 ? 8.0 : media.padding.bottom + 8;
 
-    return Material(
-      color: colorScheme.surface,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: colorScheme.outlineVariant,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-              child: Row(
-                children: [
-                  Text(
-                    'New chat',
-                    style: AppTextStyle.textMd(
-                      color: colorScheme.onSurface,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    icon: Icon(Icons.close, color: colorScheme.onSurfaceVariant),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: CustomTextField(
-                controller: _search,
-                hintText: 'Search connections',
-                borderColor: colorScheme.outline,
-                fontSize: 14,
-                textColor: colorScheme.onSurface,
-                hintTextColor: colorScheme.onSurfaceVariant,
-                onChanged: controller.onSearchChanged,
-                showClearButton: true,
-                prefixIcon: Icon(
-                  Icons.search,
-                  color: colorScheme.onSurfaceVariant,
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: Material(
+        color: colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colorScheme.outline,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: Obx(() {
-                if (controller.isLoading.value) {
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      'New chat',
+                      style: AppTextStyle.textMd(
+                        color: colorScheme.onSurface,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: Icon(
+                        Icons.close,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: CustomTextField(
+                  controller: _search,
+                  hintText: 'Search connections',
+                  borderColor: colorScheme.outline,
+                  fontSize: 14,
+                  textColor: colorScheme.onSurface,
+                  hintTextColor: colorScheme.onSurfaceVariant,
+                  onChanged: controller.onSearchChanged,
+                  showClearButton: true,
+                  prefixIcon: Icon(
+                    Icons.search,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: Obx(() {
+                  if (controller.isLoading.value) {
+                    return ListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                      itemCount: 6,
+                      itemBuilder: (_, _) => const _NewChatUserShimmer(),
+                    );
+                  }
+                  if (controller.errorMessage.value != null &&
+                      controller.connections.isEmpty) {
+                    return ErrorStateWidget(
+                      message: controller.errorMessage.value!,
+                      onRetry: controller.fetchConnections,
+                    );
+                  }
+
+                  final items = controller.filteredConnections;
+                  if (items.isEmpty) {
+                    return EmptyState(
+                      icon: Icons.people_outline,
+                      title: controller.searchQuery.value.isEmpty
+                          ? 'No connections yet'
+                          : 'No connections match your search',
+                      subtitle: controller.searchQuery.value.isEmpty
+                          ? 'Connect with people to start chatting'
+                          : null,
+                    );
+                  }
+
                   return ListView.builder(
                     shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                    itemCount: 6,
-                    itemBuilder: (_, _) => const _NewChatUserShimmer(),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.fromLTRB(12, 4, 12, bottomInset),
+                    itemCount: items.length,
+                    itemBuilder: (context, index) => _buildTile(items[index]),
                   );
-                }
-                if (controller.errorMessage.value != null &&
-                    controller.connections.isEmpty) {
-                  return ErrorStateWidget(
-                    message: controller.errorMessage.value!,
-                    onRetry: controller.fetchConnections,
-                  );
-                }
-
-                final items = controller.filteredConnections;
-                if (items.isEmpty) {
-                  return EmptyState(
-                    icon: Icons.people_outline,
-                    title: controller.searchQuery.value.isEmpty
-                        ? 'No connections yet'
-                        : 'No connections match your search',
-                    subtitle: controller.searchQuery.value.isEmpty
-                        ? 'Connect with people to start chatting'
-                        : null,
-                  );
-                }
-
-                return ListView.builder(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) => _buildTile(items[index]),
-                );
-              }),
-            ),
-          ],
+                }),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -181,8 +196,9 @@ class _NewChatSheetState extends State<NewChatSheet> {
 
   Widget _buildTile(ConnectionModel connection) {
     final colorScheme = context.colorScheme;
-    final userId =
-        connection.userId.isNotEmpty ? connection.userId : connection.id;
+    final userId = connection.userId.isNotEmpty
+        ? connection.userId
+        : connection.id;
 
     return Obx(() {
       final starting = controller.startingUserId.value == userId;

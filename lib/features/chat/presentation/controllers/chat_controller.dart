@@ -51,6 +51,19 @@ class ChatController extends GetxController {
   /// Message currently being edited inline in the input box, if any.
   final Rxn<ChatMessageModel> editingMessage = Rxn<ChatMessageModel>();
 
+  /// Message the next send replies to (swipe or "Reply"), if any.
+  final Rxn<ChatMessageModel> replyingTo = Rxn<ChatMessageModel>();
+
+  /// The quoted text for a reply. The server may send only the original's
+  /// id, so fall back to the copy already in this thread.
+  String? replyPreviewText(ChatReplyPreview reply) {
+    if ((reply.content ?? '').isNotEmpty) return reply.content;
+    for (final m in messages) {
+      if (m.id == reply.id) return m.isDeleted ? null : m.content;
+    }
+    return null;
+  }
+
   /// Oldest → newest for display.
   final RxList<ChatMessageModel> messages = <ChatMessageModel>[].obs;
 
@@ -337,6 +350,12 @@ class ChatController extends GetxController {
     final content = text.trim();
     if (content.isEmpty) return;
 
+    final quoted = replyingTo.value;
+    replyingTo.value = null;
+    final replyTo = quoted == null
+        ? null
+        : ChatReplyPreview(id: quoted.id, content: quoted.content);
+
     final now = DateTime.now().toUtc();
     final tempId =
         'temp_${now.millisecondsSinceEpoch}_${_tempCounter++}_'
@@ -352,6 +371,7 @@ class ChatController extends GetxController {
       content: content,
       status: 'sending',
       createdAt: now.toIso8601String(),
+      replyTo: replyTo,
     );
 
     messages.add(pending);
@@ -382,6 +402,7 @@ class ChatController extends GetxController {
         conversationId: conversationId,
         recipientId: conversationId == null ? recipientId : null,
         content: content,
+        replyTo: replyTo?.id,
         tempId: tempId,
       );
     }
@@ -432,6 +453,7 @@ class ChatController extends GetxController {
         conversationId: conversationId,
         recipientId: conversationId == null ? recipientId : null,
         content: msg.content ?? '',
+        replyTo: msg.replyTo?.id,
         tempId: msg.id,
       );
     } else if (_socket.isConnected) {
