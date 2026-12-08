@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:loci/core/utils/app_error_messages.dart';
 import 'package:loci/core/utils/date_parser.dart';
 import 'package:loci/core/utils/image_upload_preparer.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
@@ -40,7 +42,7 @@ class ProfileController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    silentFetchProfile();
+    silentFetchProfile(showError: false);
   }
 
   void _setLoading(bool value) {
@@ -64,7 +66,10 @@ class ProfileController extends GetxController {
     );
   }
 
-  Future<void> silentFetchProfile() async {
+  /// Refreshes profile + stats in the background. On launch ([showError]
+  /// false) a failure is ignored: the cached user is still shown, and a
+  /// generic toast on every app start only confuses people.
+  Future<void> silentFetchProfile({bool showError = true}) async {
     try {
       final result = await _service.getMyProfile();
       _stats.value = result.stats;
@@ -73,8 +78,9 @@ class ProfileController extends GetxController {
         avatar: result.user['avatar'],
         about: result.user['about'],
       );
-    } catch (_) {
-      SnackbarService.error('Something went wrong');
+    } catch (e) {
+      debugPrint('silentFetchProfile failed: $e');
+      if (showError) SnackbarService.error(AppErrorMessages.generic);
     }
   }
 

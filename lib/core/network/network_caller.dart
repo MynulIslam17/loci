@@ -137,6 +137,28 @@ class NetworkCaller {
     }
   }
 
+  /// `GET /auth/me` answering 404 means the account behind a still-valid
+  /// token no longer exists (e.g. deleted). Treat it as a dead session, the
+  /// same as a 401, instead of leaving the user stuck half logged in.
+  ///
+  /// Only the API's own JSON error (`{"success": false, ...}`) counts: a
+  /// plain/HTML 404 from a gateway or a misrouted deploy must never sign
+  /// every user out.
+  void _handleDeletedAccount(
+    Uri uri,
+    int statusCode,
+    Map<String, dynamic>? decoded, {
+    required bool hadToken,
+  }) {
+    if (statusCode == 404 &&
+        hadToken &&
+        uri.path.endsWith('/auth/me') &&
+        decoded?['success'] == false) {
+      _logger.w('Current user not found on server — signing out');
+      onUnAuthorize();
+    }
+  }
+
   // ===========================================================
   // GET REQUEST
   // ===========================================================
@@ -196,6 +218,12 @@ class NetworkCaller {
         }
       } else {
         _handleAuthErrors(response.statusCode, hadToken: token.isNotEmpty);
+        _handleDeletedAccount(
+          uri,
+          response.statusCode,
+          decoded,
+          hadToken: token.isNotEmpty,
+        );
       }
 
       return NetworkResponse(
