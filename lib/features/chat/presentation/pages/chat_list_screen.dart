@@ -3,20 +3,23 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
-import 'package:loci/features/chat/data/models/conversation_model.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
+import 'package:loci/features/chat/data/models/conversation_model.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_avatar.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_list_shimmer.dart';
 import 'package:loci/features/chat/presentation/widgets/new_chat_sheet.dart';
+import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/adaptive_refresh.dart';
 import 'package:loci/shared/widgets/confirm_dialog.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
-import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_text_field.dart';
 import 'package:loci/shared/widgets/empty_state.dart';
 import 'package:loci/shared/widgets/error_state.dart';
+import 'package:loci/shared/widgets/scroll_away_search_app_bar.dart';
 
+/// The user's conversations. The search field scrolls with the list; once it
+/// is gone, search moves into the app bar (same as Communities).
 class ChatListScreen extends StatefulWidget {
   const ChatListScreen({super.key});
 
@@ -25,23 +28,50 @@ class ChatListScreen extends StatefulWidget {
 }
 
 class _ChatListScreenState extends State<ChatListScreen> {
+  static const double _searchBlockHeight = 68;
+  static const String _searchHint = 'Search chats';
+
   final ChatListController controller = Get.find<ChatListController>();
   final AuthController _auth = Get.find<AuthController>();
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
+  final _scroll = ScrollController();
   final _query = ''.obs;
+  late final ScrollAwaySearch _appBarSearch;
 
   String get _myId => _auth.userModel?.id ?? '';
 
   @override
   void initState() {
     super.initState();
+    _appBarSearch = ScrollAwaySearch(
+      scrollController: _scroll,
+      pageFocusNode: _searchFocusNode,
+      threshold: _searchBlockHeight - 8,
+    );
     controller.fetchConversations();
   }
 
   @override
   void dispose() {
+    _appBarSearch.dispose();
+    _scroll.dispose();
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) =>
+      _query.value = value.trim().toLowerCase();
+
+  void _clearSearch() {
+    _searchController.clear();
+    _query.value = '';
+  }
+
+  void _openNewChat() {
+    _appBarSearch.unfocusAll();
+    NewChatSheet.show(context);
   }
 
   @override
@@ -50,132 +80,166 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: const CustomAppbar(title: "Chats"),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: colorScheme.primary,
-        foregroundColor: colorScheme.onPrimary,
-        tooltip: 'New chat',
-        onPressed: () => NewChatSheet.show(context),
-        child: const Icon(Icons.add_comment_outlined),
+      appBar: CustomAppbar(
+        title: 'Chats',
+        titleWidget: SearchAppBarTitle(
+          search: _appBarSearch,
+          title: 'Chats',
+          controller: _searchController,
+          hintText: _searchHint,
+          onChanged: _onSearchChanged,
+          onSubmitted: _onSearchChanged,
+          onClear: _clearSearch,
+        ),
+        actions: [
+          SearchAppBarAction(search: _appBarSearch, tooltip: _searchHint),
+        ],
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: CustomTextField(
-                controller: _searchController,
-                hintText: "Search chats",
-                borderColor: colorScheme.outline,
-                fontSize: 14,
-                textColor: colorScheme.onSurface,
-                hintTextColor: colorScheme.onSurfaceVariant,
-                onChanged: (v) => _query.value = v.trim().toLowerCase(),
-                showClearButton: true,
-                prefixIcon: Icon(
-                  Icons.search,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            Expanded(
-              child: Obx(() {
-                final ctrl = controller;
-                final query = _query.value;
-                if (ctrl.showInitialShimmer && ctrl.conversations.isEmpty) {
-                  return const ChatListShimmer();
-                }
-                if (ctrl.errorMessage.value != null &&
-                    ctrl.conversations.isEmpty) {
-                  return AdaptiveRefresh(
-                    onRefresh: () => ctrl.fetchConversations(isRefresh: true),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        return SingleChildScrollView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: constraints.maxHeight,
-                            ),
-                            child: ErrorStateWidget(
-                              message: ctrl.errorMessage.value!,
-                              onRetry: ctrl.fetchConversations,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  );
-                }
-
-                final items = _filter(ctrl.conversations.toList(), query);
-                if (items.isEmpty) {
-                  return AdaptiveRefresh(
-                    onRefresh: () => ctrl.fetchConversations(isRefresh: true),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        return SingleChildScrollView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: constraints.maxHeight,
-                            ),
-                            child: EmptyState(
-                              icon: Icons.chat_bubble_outline,
-                              title: query.isEmpty
-                                  ? 'No conversations yet'
-                                  : 'No chats match your search',
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  );
-                }
-
-                final showBottomLoader = ctrl.isLoadingMore;
-                return AdaptiveRefresh(
-                  onRefresh: () => ctrl.fetchConversations(isRefresh: true),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (notification) {
-                      // Only paginate on the full list; a filtered view has
-                      // no meaningful "end of page".
-                      if (query.isEmpty &&
-                          notification.metrics.pixels >=
-                              notification.metrics.maxScrollExtent - 300) {
-                        ctrl.loadMore();
-                      }
-                      return false;
-                    },
-                    child: ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      itemCount: items.length + (showBottomLoader ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index >= items.length) {
-                          return const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            child: Center(
-                              child: SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return _buildTile(context, ctrl, items[index]);
-                      },
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ],
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'new-chat',
+        backgroundColor: colorScheme.primary,
+        foregroundColor: Colors.white,
+        onPressed: _openNewChat,
+        icon: const Icon(Icons.edit_square, size: 20),
+        label: Text(
+          'New chat',
+          style: AppTextStyle.textSm(
+            color: Colors.white,
+            weight: FontWeight.w700,
+          ),
+        ),
+      ),
+      body: AdaptiveRefresh(
+        onRefresh: () => controller.fetchConversations(isRefresh: true),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            // Only paginate the full list; a filtered view has no next page.
+            if (_query.value.isEmpty &&
+                notification.metrics.pixels >=
+                    notification.metrics.maxScrollExtent - 300) {
+              controller.loadMore();
+            }
+            return false;
+          },
+          child: Obx(() {
+            final ctrl = controller;
+            final query = _query.value;
+            final items = _filter(ctrl.conversations.toList(), query);
+            return CustomScrollView(
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(child: _buildSearchField(colorScheme)),
+                ..._buildContent(ctrl, items, query),
+              ],
+            );
+          }),
         ),
       ),
     );
+  }
+
+  Widget _buildSearchField(ColorScheme colorScheme) {
+    return SizedBox(
+      height: _searchBlockHeight,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: CustomTextField(
+          controller: _searchController,
+          focusNode: _searchFocusNode,
+          hintText: _searchHint,
+          borderColor: colorScheme.outline,
+          fontSize: 14,
+          textColor: colorScheme.onSurface,
+          hintTextColor: colorScheme.onSurfaceVariant,
+          onChanged: _onSearchChanged,
+          showClearButton: true,
+          onClear: _clearSearch,
+          textInputAction: TextInputAction.search,
+          prefixIcon: Icon(Icons.search_rounded, color: colorScheme.primary),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildContent(
+    ChatListController ctrl,
+    List<ConversationModel> items,
+    String query,
+  ) {
+    if (ctrl.showInitialShimmer && ctrl.conversations.isEmpty) {
+      return const [SliverToBoxAdapter(child: ChatListShimmer())];
+    }
+    if (ctrl.errorMessage.value != null && ctrl.conversations.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: ErrorStateWidget(
+            message: ctrl.errorMessage.value!,
+            onRetry: ctrl.fetchConversations,
+          ),
+        ),
+      ];
+    }
+    if (items.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 80),
+            child: EmptyState(
+              icon: query.isEmpty
+                  ? Icons.forum_outlined
+                  : Icons.search_off_rounded,
+              title: query.isEmpty
+                  ? 'No conversations yet'
+                  : 'No chats match "$query"',
+              subtitle: query.isEmpty
+                  ? 'Message one of your connections to get started.'
+                  : 'Try a different name.',
+              action: query.isEmpty
+                  ? FilledButton.icon(
+                      onPressed: _openNewChat,
+                      icon: const Icon(Icons.edit_square, size: 18),
+                      label: const Text('Start a chat'),
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      ];
+    }
+
+    return [
+      SliverList.builder(
+        itemCount: items.length,
+        itemBuilder: (context, index) => _ConversationTile(
+          conversation: items[index],
+          myId: _myId,
+          controller: ctrl,
+          onOpen: _appBarSearch.unfocusAll,
+          onDelete: _confirmDelete,
+        ),
+      ),
+      if (ctrl.isLoadingMore)
+        const SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          ),
+        ),
+      // Room for the "New chat" button, so it never covers the last chat.
+      SliverToBoxAdapter(
+        child: SizedBox(height: 96 + MediaQuery.paddingOf(context).bottom),
+      ),
+    ];
   }
 
   List<ConversationModel> _filter(List<ConversationModel> list, String query) {
@@ -186,217 +250,232 @@ class _ChatListScreenState extends State<ChatListScreen> {
     }).toList();
   }
 
-  Widget _buildTile(
-    BuildContext context,
-    ChatListController ctrl,
-    ConversationModel conv,
-  ) {
-    final colorScheme = context.colorScheme;
-    final other = conv.other(_myId);
-    final unread = conv.unreadCount;
-    final isTyping = ctrl.isTyping(conv.id);
-
-    final isPending = conv.lastMessage?.status == 'sending';
-
-    return Card(
-      elevation: isPending ? 1 : 0.5,
-      clipBehavior: Clip.antiAlias,
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      color: isPending
-          ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.8)
-          : colorScheme.surfaceContainer,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: isPending
-            ? BorderSide(
-                color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
-                width: 1,
-              )
-            : BorderSide.none,
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        leading: ChatAvatar(
-          name: other?.name ?? '',
-          avatarUrl: other?.avatar,
-          size: 55,
-          showOnlineDot: false,
-        ),
-        title: Text(
-          other?.name ?? 'Unknown',
-          style: AppTextStyle.textMd(
-            color: colorScheme.onSurface,
-            weight: unread > 0 || isPending ? FontWeight.w700 : FontWeight.w600,
-          ),
-        ),
-        subtitle: Row(
-          children: [
-            // WhatsApp-style ticks on my own last message.
-            if (!isTyping && _lastMessageIsMine(conv)) ...[
-              _statusTick(conv.lastMessage!.status, colorScheme),
-              const SizedBox(width: 4),
-            ],
-            Expanded(
-              child: Text(
-                isTyping ? 'typing…' : _previewText(conv),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: isTyping
-                    ? AppTextStyle.textSm(
-                        color: colorScheme.primary,
-                        weight: FontWeight.w600,
-                      ).copyWith(fontStyle: FontStyle.italic)
-                    : AppTextStyle.textSm(
-                        color: isPending
-                            ? const Color(0xFFD97706)
-                            : (unread > 0
-                                ? colorScheme.onSurface
-                                : colorScheme.onSurfaceVariant),
-                        weight: unread > 0 || isPending
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
-              ),
-            ),
-          ],
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isPending)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.access_time_rounded,
-                      size: 11,
-                      color: Color(0xFFD97706),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Sending',
-                      style: AppTextStyle.textXs(
-                        color: const Color(0xFFD97706),
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Text(
-                _timeLabel(conv.lastActivityAt),
-                style: AppTextStyle.textXs(
-                  color: unread > 0
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant,
-                  weight: unread > 0 ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            const SizedBox(height: 6),
-            if (unread > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-                decoration: BoxDecoration(
-                  color: colorScheme.primary,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  unread > 99 ? '99+' : '$unread',
-                  textAlign: TextAlign.center,
-                  style: AppTextStyle.textXs(
-                    color: colorScheme.onPrimary,
-                    weight: FontWeight.w700,
-                  ),
-                ),
-              )
-            else if (!isPending)
-              // Keeps row heights identical whether or not a badge shows.
-              const SizedBox(height: 20),
-          ],
-        ),
-        onTap: () {
-          ctrl.clearUnread(conv.id);
-          Get.toNamed(
-            AppRoutes.message,
-            arguments: {
-              'conversationId': conv.id,
-              'otherId': other?.id,
-              'otherName': other?.name,
-              'otherAvatar': other?.avatar,
-              'otherLastSeen': other?.lastSeen,
-            },
-          );
-        },
-        onLongPress: () => _confirmDelete(context, ctrl, conv, other?.name),
-      ),
-    );
-  }
-
-  Future<void> _confirmDelete(
-    BuildContext context,
-    ChatListController ctrl,
-    ConversationModel conv,
-    String? otherName,
-  ) async {
+  Future<bool> _confirmDelete(ConversationModel conv) async {
+    final name = conv.other(_myId)?.name;
     final confirmed = await showConfirmDialog(
       context,
       title: 'Delete conversation?',
       message:
-          'This hides the chat with ${otherName ?? 'this user'} for you. '
+          'This hides the chat with ${name ?? 'this user'} for you. '
           'A new message will start the conversation again.',
       confirmText: 'Delete',
       isDestructive: true,
     );
-    if (confirmed) ctrl.deleteConversation(conv.id);
+    if (confirmed) controller.deleteConversation(conv.id);
+    // The controller removes the row itself; Dismissible must not.
+    return false;
+  }
+}
+
+class _ConversationTile extends StatelessWidget {
+  const _ConversationTile({
+    required this.conversation,
+    required this.myId,
+    required this.controller,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final ConversationModel conversation;
+  final String myId;
+  final ChatListController controller;
+  final VoidCallback onOpen;
+  final Future<bool> Function(ConversationModel) onDelete;
+
+  static const Color _pendingColor = Color(0xFFD97706);
+  static const Color _readBlue = Color(0xFF34B7F1);
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    final conv = conversation;
+    final other = conv.other(myId);
+    final unread = conv.unreadCount;
+    final isTyping = controller.isTyping(conv.id);
+    final isPending = conv.lastMessage?.status == 'sending';
+    final online = controller.isUserActive(other);
+    final hasUnread = unread > 0;
+
+    final tile = InkWell(
+      onTap: () {
+        onOpen();
+        controller.clearUnread(conv.id);
+        Get.toNamed(
+          AppRoutes.message,
+          arguments: {
+            'conversationId': conv.id,
+            'otherId': other?.id,
+            'otherName': other?.name,
+            'otherAvatar': other?.avatar,
+            'otherLastSeen': other?.lastSeen,
+          },
+        );
+      },
+      onLongPress: () => onDelete(conv),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            ChatAvatar(
+              name: other?.name ?? '',
+              avatarUrl: other?.avatar,
+              size: 54,
+              showOnlineDot: online,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          other?.name ?? 'Unknown',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.textMd(
+                            color: colorScheme.onSurface,
+                            weight: hasUnread
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isPending
+                            ? 'Sending…'
+                            : _timeLabel(conv.lastActivityAt),
+                        style: AppTextStyle.textXs(
+                          color: isPending
+                              ? _pendingColor
+                              : hasUnread
+                              ? colorScheme.primary
+                              : colorScheme.onSurfaceVariant,
+                          weight: hasUnread || isPending
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      if (!isTyping && _lastMessageIsMine(conv)) ...[
+                        _statusTick(conv.lastMessage!.status, colorScheme),
+                        const SizedBox(width: 4),
+                      ],
+                      Expanded(
+                        child: Text(
+                          isTyping ? 'typing…' : _previewText(conv),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: isTyping
+                              ? AppTextStyle.textSm(
+                                  color: colorScheme.primary,
+                                  weight: FontWeight.w600,
+                                ).copyWith(fontStyle: FontStyle.italic)
+                              : AppTextStyle.textSm(
+                                  color: hasUnread
+                                      ? colorScheme.onSurface
+                                      : colorScheme.onSurfaceVariant,
+                                  weight: hasUnread
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                        ),
+                      ),
+                      if (hasUnread) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                          constraints: const BoxConstraints(
+                            minWidth: 22,
+                            minHeight: 22,
+                          ),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Text(
+                            unread > 99 ? '99+' : '$unread',
+                            style: AppTextStyle.textXs(
+                              color: Colors.white,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // Swipe left to delete, with the same confirmation as a long press.
+    return Dismissible(
+      key: ValueKey('conv-${conv.id}'),
+      direction: DismissDirection.endToStart,
+      confirmDismiss: (_) => onDelete(conv),
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        color: colorScheme.error,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.delete_outline_rounded, color: Colors.white),
+            SizedBox(height: 2),
+            Text('Delete', style: TextStyle(color: Colors.white, fontSize: 12)),
+          ],
+        ),
+      ),
+      child: tile,
+    );
   }
 
   bool _lastMessageIsMine(ConversationModel conv) {
     final lm = conv.lastMessage;
     if (lm == null || lm.isDeleted) return false;
     if (lm.status == 'sending') return true;
-    if (_myId.isNotEmpty && lm.sender.id == _myId) return true;
-    if (lm.sender.id == 'me') return true;
-    return false;
+    if (myId.isNotEmpty && lm.sender.id == myId) return true;
+    return lm.sender.id == 'me';
   }
 
   /// 🕒 sending, ✓ sent, ✓✓ delivered, blue ✓✓ read.
   Widget _statusTick(String status, ColorScheme colorScheme) {
-    if (status == 'sending') {
-      return const Icon(
+    return switch (status) {
+      'sending' => const Icon(
         Icons.access_time_rounded,
-        size: 13,
-        color: Color(0xFFD97706),
-      );
-    }
-    if (status == 'read') {
-      return const Icon(Icons.done_all, size: 15, color: Color(0xFF34B7F1));
-    }
-    if (status == 'delivered') {
-      return Icon(Icons.done_all, size: 15, color: colorScheme.onSurfaceVariant);
-    }
-    return Icon(Icons.done, size: 15, color: colorScheme.onSurfaceVariant);
+        size: 14,
+        color: _pendingColor,
+      ),
+      'read' => const Icon(Icons.done_all, size: 16, color: _readBlue),
+      'delivered' => Icon(
+        Icons.done_all,
+        size: 16,
+        color: colorScheme.onSurfaceVariant,
+      ),
+      _ => Icon(Icons.done, size: 16, color: colorScheme.onSurfaceVariant),
+    };
   }
 
   String _previewText(ConversationModel conv) {
     final lm = conv.lastMessage;
     if (lm == null) return 'Say hello 👋';
     if (lm.isDeleted) {
-      return lm.sender.id == _myId
+      return lm.sender.id == myId
           ? 'You unsent a message'
-          : '${conv.other(_myId)?.name ?? 'They'} unsent a message';
+          : '${conv.other(myId)?.name ?? 'They'} unsent a message';
     }
-    // Attachment-only messages have content: null — synthesize the preview
-    // from the attachment type (guide §9).
+    // Attachment-only messages have no text: describe the attachment.
     if ((lm.content ?? '').isEmpty && lm.attachments.isNotEmpty) {
       return switch (lm.attachments.first.type) {
         'image' => '📷 Photo',
@@ -413,10 +492,13 @@ class _ChatListScreenState extends State<ChatListScreen> {
     final dt = DateTime.tryParse(iso)?.toLocal();
     if (dt == null) return '';
     final now = DateTime.now();
-    if (now.difference(dt).inDays == 0 && now.day == dt.day) {
-      return DateFormat('h:mm a').format(dt);
-    }
-    if (now.difference(dt).inDays < 7) return DateFormat('EEE').format(dt);
-    return DateFormat('MMM d').format(dt);
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final days = today.difference(day).inDays;
+    if (days == 0) return DateFormat('h:mm a').format(dt);
+    if (days == 1) return 'Yesterday';
+    if (days < 7) return DateFormat('EEE').format(dt);
+    if (dt.year == now.year) return DateFormat('MMM d').format(dt);
+    return DateFormat('d/M/yy').format(dt);
   }
 }

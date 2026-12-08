@@ -630,6 +630,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
       conversationId: isConv ? m.conversationId : (key.isNotEmpty ? key : null),
       recipientId: !isConv && key.isNotEmpty ? key : null,
       content: m.content!,
+      replyTo: m.replyTo?.id,
       tempId: m.id,
     );
     if (!_ackWaiters.containsKey(m.id)) return false;
