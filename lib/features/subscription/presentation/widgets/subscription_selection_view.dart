@@ -13,6 +13,7 @@ import 'package:loci/features/subscription/presentation/controllers/subscription
 import 'package:loci/features/subscription/presentation/controllers/subscription_status_controller.dart';
 import 'package:loci/features/subscription/presentation/widgets/subscription_plan_card.dart';
 import 'package:loci/features/subscription/presentation/widgets/subscription_dialogs.dart';
+import 'package:loci/features/subscription/presentation/widgets/subscription_legal_footer.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/custom_button.dart';
 
@@ -361,15 +362,7 @@ class SubscriptionSelectionView extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: AppTextStyle.textXs(color: colors.primary),
                       ),
-                    Text(
-                      Platform.isIOS
-                          ? 'You can change or cancel your subscription anytime in your App Store account settings.'
-                          : 'You can change or cancel your subscription anytime in Google Play.',
-                      textAlign: TextAlign.center,
-                      style: AppTextStyle.textXs(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
+                    const SubscriptionLegalFooter(),
                   ],
                 );
               }),
