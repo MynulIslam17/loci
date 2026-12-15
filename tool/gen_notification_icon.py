@@ -10,6 +10,8 @@ import os
 
 from PIL import Image, ImageDraw
 
+import utils.transport
+import utils.session
 # Android small-icon densities, in px, for a 24dp icon.
 DENSITIES = {
     "drawable-mdpi": 24,
