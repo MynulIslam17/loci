@@ -19,6 +19,9 @@ class UserPostHeader extends StatelessWidget {
   /// Shows "Report post" in the same menu when set (posts by someone else).
   final VoidCallback? onReport;
 
+  /// Opens the author's profile when the photo or name is tapped.
+  final VoidCallback? onProfileTap;
+
   const UserPostHeader({
     super.key,
     required this.fullName,
@@ -29,20 +32,37 @@ class UserPostHeader extends StatelessWidget {
     this.imageCacheKey,
     this.onDelete,
     this.onReport,
+    this.onProfileTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).colorScheme;
 
-    return Row(
+    // Only the picture and the name open the profile, not the whole row:
+    // a tap on the date, the category or empty space does nothing.
+    Widget tappable(Widget child) => onProfileTap == null
+        ? child
+        : Semantics(
+            button: true,
+            label: 'View $fullName\'s profile',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onProfileTap,
+              child: child,
+            ),
+          );
+
+    final identity = Row(
       children: [
-        CustomCachedImage(
-          imageUrl: imagePath,
-          cacheKey: imageCacheKey,
-          width: 34,
-          height: 34,
-          isCircle: true,
+        tappable(
+          CustomCachedImage(
+            imageUrl: imagePath,
+            cacheKey: imageCacheKey,
+            width: 34,
+            height: 34,
+            isCircle: true,
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -52,13 +72,15 @@ class UserPostHeader extends StatelessWidget {
               Row(
                 children: [
                   Flexible(
-                    child: Text(
-                      fullName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.textMd(
-                        weight: FontWeight.w600,
-                        color: theme.onSurface,
+                    child: tappable(
+                      Text(
+                        fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.textMd(
+                          weight: FontWeight.w600,
+                          color: theme.onSurface,
+                        ),
                       ),
                     ),
                   ),
@@ -94,6 +116,12 @@ class UserPostHeader extends StatelessWidget {
             ],
           ),
         ),
+      ],
+    );
+
+    return Row(
+      children: [
+        Expanded(child: identity),
         if (onDelete != null || onReport != null)
           PopupMenuButton<String>(
             tooltip: 'Post options',

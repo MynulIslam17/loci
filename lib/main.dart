@@ -9,6 +9,7 @@ import 'package:loci/core/services/connectivity/connectivity_service.dart';
 import 'package:loci/core/storage/hive_storage_service.dart';
 import 'package:loci/core/theme/app_theme.dart';
 import 'package:loci/core/utils/system_ui_config.dart';
+import 'package:loci/features/chat/domain/services/chat_media_service.dart';
 import 'package:loci/features/community/presentation/utils/community_link_handler.dart';
 import 'package:loci/features/push_notification/domain/services/push_notification_service.dart';
 import 'package:loci/routes/app_pages.dart';
@@ -22,6 +23,8 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   Get.put<SharedPreferences>(prefs, permanent: true);
   final hiveStorage = await HiveStorageService.init();
+  // Chat media saved on the phone survives iOS moving the app's folder.
+  await ChatLocalPaths.init();
   Get.put<HiveStorageService>(hiveStorage, permanent: true);
   Get.put<ConnectivityService>(ConnectivityService(), permanent: true);
   await SystemUiConfig.init();

@@ -83,7 +83,9 @@ abstract class AppRoutes {
   // appbar pages
 
   static const chatList = '/chatList';
+  static const blockedUsers = '/blockedUsers';
   static const message = '/message';
+  static const userProfile = '/userProfile';
   static const notification = '/notification';
 
   //----subscription

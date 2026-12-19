@@ -5,6 +5,10 @@ import 'package:loci/core/utils/app_error_messages.dart';
 import 'package:loci/core/utils/paginated_list_fetch_state.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
+import 'package:loci/routes/app_routes.dart';
+import 'package:loci/features/chat/data/models/conversation_model.dart';
+import 'package:loci/features/chat/domain/services/chat_service.dart';
+import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/new_chat_controller.dart';
 import 'package:loci/features/community/domain/community_qr_code.dart';
 import 'package:loci/features/community/domain/services/community_service.dart';
@@ -21,7 +25,13 @@ class MyQrCodeController extends GetxController {
   MyQrCodeController(
     this._service, {
     Future<String> Function(String qrCode)? joinCommunity,
-  }) : _joinCommunityOverride = joinCommunity;
+    Future<ConversationModel> Function(String userId)? createConversation,
+  }) : _joinCommunityOverride = joinCommunity,
+       _createConversationOverride = createConversation;
+
+  /// For tests; the app uses [ChatService.createConversation].
+  final Future<ConversationModel> Function(String userId)?
+  _createConversationOverride;
 
   final QrCodeService _service;
 
@@ -124,7 +134,14 @@ class MyQrCodeController extends GetxController {
       _errorMessage.value = null;
 
       if (result.isAlreadyConnected) {
-        SnackbarService.info(result.message);
+        final canMessage = result.userId.isNotEmpty;
+        SnackbarService.info(
+          result.userName.isNotEmpty
+              ? 'You and ${result.userName} are already connected'
+              : result.message,
+          actionLabel: canMessage ? 'Message' : null,
+          onAction: canMessage ? () => openChatWith(result) : null,
+        );
       } else {
         if (Get.isRegistered<ConnectionsController>()) {
           Get.find<ConnectionsController>().fetchConnections(isRefresh: true);
@@ -140,7 +157,15 @@ class MyQrCodeController extends GetxController {
 
         _closeScanner();
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          SnackbarService.success(result.message);
+          final canMessage = result.userId.isNotEmpty;
+          SnackbarService.success(
+            result.userName.isNotEmpty
+                ? 'You and ${result.userName} are now connected'
+                : result.message,
+            title: 'Connected',
+            actionLabel: canMessage ? 'Message' : null,
+            onAction: canMessage ? () => openChatWith(result) : null,
+          );
         });
       }
       return result;
@@ -164,6 +189,36 @@ class MyQrCodeController extends GetxController {
     } finally {
       _isConnecting.value = false;
     }
+  }
+
+  /// Opens (creating if needed) the direct chat with the person a scan just
+  /// connected. Both sides can message from the moment the scan succeeds.
+  Future<void> openChatWith(ConnectViaQrResult result) async {
+    final userId = result.userId;
+    if (userId.isEmpty) return;
+    try {
+      final conversation = await _openConversation(userId);
+      if (Get.isRegistered<ChatListController>()) {
+        Get.find<ChatListController>().fetchConversations(isRefresh: true);
+      }
+      Get.toNamed(
+        AppRoutes.message,
+        arguments: {
+          'conversationId': conversation.id,
+          'otherId': userId,
+          'otherName': result.userName,
+          'otherAvatar': result.userAvatar,
+        },
+      );
+    } catch (e) {
+      SnackbarService.error(AppErrorMessages.sanitize(e));
+    }
+  }
+
+  Future<ConversationModel> _openConversation(String userId) {
+    final override = _createConversationOverride;
+    if (override != null) return override(userId);
+    return Get.find<ChatService>().createConversation(userId);
   }
 
   /// Leaves the scanner after a successful scan. A plain `Get.back()` only

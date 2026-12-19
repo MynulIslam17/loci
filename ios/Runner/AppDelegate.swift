@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 import UserNotifications
@@ -49,6 +50,7 @@ import GoogleSignIn
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerLaunchChannel(engineBridge.pluginRegistry)
+    registerAudioChannel(engineBridge.pluginRegistry)
   }
 
   // MARK: Launch link / notification (UIScene cold start)
@@ -174,4 +176,113 @@ import GoogleSignIn
     return nil
   }
 
+}
+
+// MARK: Voice note conversion (`loci/audio`)
+
+extension AppDelegate {
+  /// `m4aToWav {input, output}`: decodes an m4a voice note to 16 kHz mono
+  /// 16-bit WAV, for a server that refuses m4a. Runs off the main thread.
+  func registerAudioChannel(_ registry: FlutterPluginRegistry) {
+    guard let registrar = registry.registrar(forPlugin: "LociAudioChannel") else { return }
+    let channel = FlutterMethodChannel(name: "loci/audio", binaryMessenger: registrar.messenger())
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "m4aToWav" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let args = call.arguments as? [String: Any],
+        let input = args["input"] as? String,
+        let output = args["output"] as? String
+      else {
+        result(FlutterError(code: "bad_args", message: "input and output are required", details: nil))
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try VoiceNoteConverter.m4aToWav(
+            input: URL(fileURLWithPath: input),
+            output: URL(fileURLWithPath: output)
+          )
+          DispatchQueue.main.async { result(output) }
+        } catch {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "convert_failed", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
+    }
+  }
+}
+
+enum VoiceNoteConverter {
+  struct Failure: LocalizedError {
+    let errorDescription: String?
+  }
+
+  static let sampleRate = 16000
+  static let channels = 1
+
+  static func m4aToWav(input: URL, output: URL) throws {
+    let asset = AVURLAsset(url: input)
+    guard let track = asset.tracks(withMediaType: .audio).first else {
+      throw Failure(errorDescription: "No audio track")
+    }
+    let reader = try AVAssetReader(asset: asset)
+    let settings: [String: Any] = [
+      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVSampleRateKey: sampleRate,
+      AVNumberOfChannelsKey: channels,
+      AVLinearPCMBitDepthKey: 16,
+      AVLinearPCMIsFloatKey: false,
+      AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+    let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+    reader.add(trackOutput)
+    guard reader.startReading() else {
+      throw reader.error ?? Failure(errorDescription: "Couldn't read the recording")
+    }
+    var pcm = Data()
+    while let buffer = trackOutput.copyNextSampleBuffer() {
+      guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+      let length = CMBlockBufferGetDataLength(block)
+      var chunk = Data(count: length)
+      let status = chunk.withUnsafeMutableBytes { raw -> OSStatus in
+        guard let base = raw.baseAddress else { return -1 }
+        return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: base)
+      }
+      if status == kCMBlockBufferNoErr { pcm.append(chunk) }
+    }
+    if reader.status == .failed {
+      throw reader.error ?? Failure(errorDescription: "Couldn't decode the recording")
+    }
+    guard !pcm.isEmpty else { throw Failure(errorDescription: "The recording is empty") }
+    try wav(pcm: pcm).write(to: output, options: .atomic)
+  }
+
+  /// A canonical 44-byte RIFF/WAVE header followed by the samples.
+  static func wav(pcm: Data) -> Data {
+    let bitsPerSample = 16
+    let byteRate = sampleRate * channels * bitsPerSample / 8
+    let blockAlign = channels * bitsPerSample / 8
+    var data = Data()
+    func append32(_ v: Int) { var x = UInt32(v).littleEndian; data.append(Data(bytes: &x, count: 4)) }
+    func append16(_ v: Int) { var x = UInt16(v).littleEndian; data.append(Data(bytes: &x, count: 2)) }
+    data.append("RIFF".data(using: .ascii)!)
+    append32(36 + pcm.count)
+    data.append("WAVE".data(using: .ascii)!)
+    data.append("fmt ".data(using: .ascii)!)
+    append32(16)
+    append16(1)
+    append16(channels)
+    append32(sampleRate)
+    append32(byteRate)
+    append16(blockAlign)
+    append16(bitsPerSample)
+    data.append("data".data(using: .ascii)!)
+    append32(pcm.count)
+    data.append(pcm)
+    return data
+  }
 }

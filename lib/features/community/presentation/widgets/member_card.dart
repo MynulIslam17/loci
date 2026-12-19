@@ -3,6 +3,7 @@ import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/core/utils/dialog_helper.dart';
 import 'package:loci/features/community/data/models/community_member_model.dart';
+import 'package:loci/features/profile/presentation/user_profile_navigation.dart';
 import 'package:loci/shared/widgets/custom_image_container.dart';
 
 class MemberCard extends StatelessWidget {
@@ -49,16 +50,21 @@ class MemberCard extends StatelessWidget {
     return Card(
       color: colors.surfaceContainerHigh,
       margin: const EdgeInsets.only(bottom: 10),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CustomCachedImage(
-              imageUrl: member.user.avatar,
-              isCircle: true,
-              width: 44,
-              height: 44,
+            // Only the picture and the name open the profile.
+            GestureDetector(
+              onTap: _openProfile,
+              child: CustomCachedImage(
+                imageUrl: member.user.avatar,
+                isCircle: true,
+                width: 44,
+                height: 44,
+              ),
             ),
             const SizedBox(width: 12),
 
@@ -66,11 +72,14 @@ class MemberCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    member.user.name,
-                    style: AppTextStyle.textMd(
-                      color: colors.onSurface,
-                      weight: FontWeight.w600,
+                  GestureDetector(
+                    onTap: _openProfile,
+                    child: Text(
+                      member.user.name,
+                      style: AppTextStyle.textMd(
+                        color: colors.onSurface,
+                        weight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -111,6 +120,12 @@ class MemberCard extends StatelessWidget {
       ),
     );
   }
+
+  void _openProfile() => UserProfileNavigation.open(
+    userId: member.user.id,
+    name: member.user.name,
+    avatar: member.user.avatar,
+  );
 }
 
 class _Row extends StatelessWidget {

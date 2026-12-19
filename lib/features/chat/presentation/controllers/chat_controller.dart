@@ -11,6 +11,8 @@ import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/chat/data/models/chat_message_model.dart';
 import 'package:loci/features/chat/data/models/chat_user_model.dart';
+import 'package:loci/features/chat/domain/services/chat_attachment_uploader.dart';
+import 'package:loci/features/chat/domain/services/chat_media_service.dart';
 import 'package:loci/features/chat/domain/services/chat_service.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/push_notification/domain/services/local_notification_service.dart';
@@ -35,12 +37,13 @@ class ChatController extends GetxController {
     required this.recipientId,
     required this.other,
     HiveStorageService? storage,
-  }) : _storage = storage ??
-            (Get.isRegistered<HiveStorageService>()
-                ? Get.find<HiveStorageService>()
-                : (HiveStorageService.isInitialized
-                    ? HiveStorageService.instance
-                    : throw Exception('HiveStorageService not registered')));
+  }) : _storage =
+           storage ??
+           (Get.isRegistered<HiveStorageService>()
+               ? Get.find<HiveStorageService>()
+               : (HiveStorageService.isInitialized
+                     ? HiveStorageService.instance
+                     : throw Exception('HiveStorageService not registered')));
 
   final RxBool isLoading = false.obs;
   final RxBool isLoadingMore = false.obs;
@@ -54,15 +57,53 @@ class ChatController extends GetxController {
   /// Message the next send replies to (swipe or "Reply"), if any.
   final Rxn<ChatMessageModel> replyingTo = Rxn<ChatMessageModel>();
 
-  /// The quoted text for a reply. The server may send only the original's
-  /// id, so fall back to the copy already in this thread.
+  /// The quoted text for a reply: its text, or a description of its
+  /// attachment ("📷 Photo"). The server may send only the original's id, so
+  /// fall back to the copy already in this thread.
   String? replyPreviewText(ChatReplyPreview reply) {
     if ((reply.content ?? '').isNotEmpty) return reply.content;
+    if (reply.attachments.isNotEmpty) {
+      return describeAttachments(reply.attachments);
+    }
     for (final m in messages) {
-      if (m.id == reply.id) return m.isDeleted ? null : m.content;
+      if (m.id != reply.id) continue;
+      if (m.isDeleted) return null;
+      if (m.hasText) return m.content;
+      if (m.hasAttachments) return describeAttachments(m.attachments);
     }
     return null;
   }
+
+  /// "📷 Photo", "📷 3 photos", "🎤 Voice message", "📎 report.pdf".
+  static String describeAttachments(List<ChatAttachment> attachments) {
+    if (attachments.isEmpty) return '';
+    final first = attachments.first;
+    final n = attachments.length;
+    final allSame = attachments.every((a) => a.type == first.type);
+    if (!allSame) return '📎 $n attachments';
+    return switch (first.type) {
+      AttachmentKind.image => n == 1 ? '📷 Photo' : '📷 $n photos',
+      AttachmentKind.video => n == 1 ? '🎥 Video' : '🎥 $n videos',
+      AttachmentKind.audio =>
+        ChatMediaService.isVoiceNote(first)
+            ? '🎤 Voice message'
+            : (n == 1 ? '🎵 ${first.displayName}' : '🎵 $n audio files'),
+      _ => n == 1 ? '📎 ${first.displayName}' : '📎 $n files',
+    };
+  }
+
+  final ChatAttachmentUploader _uploader = ChatAttachmentUploader.instance;
+
+  /// tempId → where each attachment send is (compressing, sending…).
+  RxMap<String, UploadStatus> get uploadStatus => _uploader.status;
+
+  /// Failed attachment sends that failed for network reasons: retried
+  /// automatically when the connection comes back, like queued text.
+  final Set<String> _autoRetryUploads = {};
+
+  /// Attachment sends that did not go through but will retry by themselves
+  /// (network trouble): shown as "Waiting for network", not "Not sent".
+  final RxSet<String> waitingUploads = <String>{}.obs;
 
   /// Oldest → newest for display.
   final RxList<ChatMessageModel> messages = <ChatMessageModel>[].obs;
@@ -74,6 +115,62 @@ class ChatController extends GetxController {
 
   final List<StreamSubscription> _subs = [];
   Timer? _typingDebounce;
+
+  String get _outboxKey => conversationId ?? recipientId ?? '';
+
+  /// An attachment message read back from the outbox is only "sending" if its
+  /// upload is actually running (the app may have been killed mid-upload).
+  ///
+  /// Such an interrupted send is queued to resume automatically: retrying is
+  /// safe because the server returns the stored message for a repeated
+  /// tempId instead of creating a second one.
+  ChatMessageModel _reviveUpload(ChatMessageModel m) {
+    if (m.attachments.isEmpty || _uploader.isActive(m.id)) return m;
+    if (m.status != 'sending' && m.status != 'failed') return m;
+    // A send the server refused (or whose file is gone) stays "Not sent".
+    if (!_storage.getRejectedSendIds().contains(m.id)) {
+      _autoRetryUploads.add(m.id);
+      waitingUploads.add(m.id);
+    }
+    return m.copyWith(status: 'failed');
+  }
+
+  /// Index in [server] of my message that is the stored copy of the
+  /// attachment send [p], or -1. Same caption, same files in the same order
+  /// (the server keeps each file's original name and type), stored no
+  /// earlier than a minute before [p] was created and within the hour after.
+  int _matchUploadedAttachments(
+    ChatMessageModel p,
+    List<ChatMessageModel> server,
+    Set<int> used,
+  ) {
+    final pTime = DateTime.tryParse(p.createdAt ?? '');
+    if (pTime == null) return -1;
+    String? caption(String? c) =>
+        (c == null || c.trim().isEmpty) ? null : c.trim();
+    for (var i = server.length - 1; i >= 0; i--) {
+      if (used.contains(i)) continue;
+      final s = server[i];
+      if (!isMine(s) || s.attachments.length != p.attachments.length) continue;
+      if (caption(s.content) != caption(p.content)) continue;
+      final sTime = DateTime.tryParse(s.createdAt ?? '');
+      if (sTime == null) continue;
+      final delta = sTime.difference(pTime);
+      if (delta < const Duration(minutes: -1) ||
+          delta > const Duration(hours: 1)) {
+        continue;
+      }
+      var same = true;
+      for (var k = 0; k < s.attachments.length && same; k++) {
+        final a = s.attachments[k];
+        final b = p.attachments[k];
+        same = a.type == b.type && a.displayName == b.displayName;
+      }
+      if (same) return i;
+    }
+    return -1;
+  }
+
   bool _typingSent = false;
   static final _rng = Random.secure();
   int _tempCounter = 0;
@@ -86,7 +183,6 @@ class ChatController extends GetxController {
 
   final Set<String> _flushingTempIds = {};
   final Map<String, Timer> _liveSendTimers = {};
-
 
   void _deduplicateMessages() {
     final seenIds = <String>{};
@@ -104,9 +200,11 @@ class ChatController extends GetxController {
     }
 
     unique.sort((a, b) {
-      final ta = DateTime.tryParse(a.createdAt ?? '') ??
+      final ta =
+          DateTime.tryParse(a.createdAt ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0);
-      final tb = DateTime.tryParse(b.createdAt ?? '') ??
+      final tb =
+          DateTime.tryParse(b.createdAt ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0);
       return ta.compareTo(tb);
     });
@@ -126,6 +224,7 @@ class ChatController extends GetxController {
       final pending = _storage
           .getPendingMessages(outboxKey)
           .where((p) => !_socket.wasAcked(p.id))
+          .map(_reviveUpload)
           .toList();
 
       // Merge cached messages with any in-flight pending outbox messages
@@ -153,6 +252,7 @@ class ChatController extends GetxController {
       final pending = _storage
           .getPendingMessages(outboxKey)
           .where((p) => !_socket.wasAcked(p.id))
+          .map(_reviveUpload)
           .toList();
       if (pending.isNotEmpty) {
         messages.assignAll(pending);
@@ -177,6 +277,7 @@ class ChatController extends GetxController {
     _subs.add(_socket.onReaction.listen(_onReactionUpdate));
     _subs.add(_socket.onError.listen(_onSocketError));
     _subs.add(_socket.onConnectionChanged.listen(_onConnectionChanged));
+    _subs.add(_uploader.results.listen(_onUploadResult));
   }
 
   /// Room membership does not survive a reconnect: re-join the
@@ -201,6 +302,16 @@ class ChatController extends GetxController {
       unawaited(_resyncAfterReconnect());
     } else {
       unawaited(_socket.flushGlobalOutbox());
+    }
+    _retryUploadsAfterReconnect();
+  }
+
+  void _retryUploadsAfterReconnect() {
+    final ids = _autoRetryUploads.toList();
+    _autoRetryUploads.clear();
+    for (final id in ids) {
+      final m = messages.firstWhereOrNull((m) => m.id == id);
+      if (m != null && m.status == 'failed') retryMessage(m);
     }
   }
 
@@ -243,11 +354,29 @@ class ChatController extends GetxController {
       final pending = _storage
           .getPendingMessages(outboxKey)
           .where((p) => !_socket.wasAcked(p.id))
+          .map(_reviveUpload)
           .toList();
       final server = List<ChatMessageModel>.from(page.messages);
       final usedServer = <int>{};
+      final reconciled = <String>{};
 
       for (final p in pending) {
+        if (p.attachments.isNotEmpty) {
+          // A running upload settles itself through the uploader's result.
+          if (_uploader.isActive(p.id)) continue;
+          // Otherwise the send may have reached the server while the app
+          // never heard back (killed, or the reply was lost). The server
+          // strips tempId from messages, so match by what was sent.
+          final i = _matchUploadedAttachments(p, server, usedServer);
+          if (i != -1) {
+            usedServer.add(i);
+            reconciled.add(p.id);
+            _autoRetryUploads.remove(p.id);
+            _storage.removePendingMessage(outboxKey, p.id);
+            unawaited(ChatMediaService.discardStaged(p.attachments));
+          }
+          continue;
+        }
         var matchIdx = -1;
         for (var i = 0; i < server.length; i++) {
           if (usedServer.contains(i)) continue;
@@ -257,7 +386,9 @@ class ChatController extends GetxController {
             break;
           }
           final mineOnServer =
-              isMine(serverMsg) || _myId.isEmpty || serverMsg.sender.id == p.sender.id;
+              isMine(serverMsg) ||
+              _myId.isEmpty ||
+              serverMsg.sender.id == p.sender.id;
           if (mineOnServer &&
               serverMsg.content != null &&
               p.content != null &&
@@ -281,13 +412,22 @@ class ChatController extends GetxController {
         }
       }
 
-      final stillPending = _storage.getPendingMessages(outboxKey);
+      final stillPending = _storage
+          .getPendingMessages(outboxKey)
+          .map(_reviveUpload)
+          .toList();
       final serverIds = server.map((m) => m.id).toSet();
       final pendingIds = stillPending.map((m) => m.id).toSet();
 
       // Keep recently-acked bubbles the REST snapshot has not caught yet.
       final localKeep = messages.where((m) {
-        if (m.id.startsWith('temp_')) return false;
+        // A send the server refused is no longer queued, but the user must
+        // still see it (failed, with Retry) rather than have it vanish.
+        if (m.id.startsWith('temp_')) {
+          return m.status == 'failed' &&
+              !pendingIds.contains(m.id) &&
+              !reconciled.contains(m.id);
+        }
         if (serverIds.contains(m.id) || pendingIds.contains(m.id)) return false;
         return isMine(m);
       }).toList();
@@ -298,9 +438,11 @@ class ChatController extends GetxController {
         ...stillPending.where((m) => !serverIds.contains(m.id)),
       ];
       merged.sort((a, b) {
-        final ta = DateTime.tryParse(a.createdAt ?? '') ??
+        final ta =
+            DateTime.tryParse(a.createdAt ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0);
-        final tb = DateTime.tryParse(b.createdAt ?? '') ??
+        final tb =
+            DateTime.tryParse(b.createdAt ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0);
         return ta.compareTo(tb);
       });
@@ -308,6 +450,8 @@ class ChatController extends GetxController {
       messages.assignAll(merged);
       _deduplicateMessages();
       _storage.saveMessages(conversationId!, messages.toList());
+      // Sends interrupted by the app closing resume on their own.
+      if (_socket.isConnected) _retryUploadsAfterReconnect();
     } catch (e) {
       if (silent || messages.isNotEmpty) return;
       errorMessage.value = AppErrorMessages.sanitize(e);
@@ -333,10 +477,7 @@ class ChatController extends GetxController {
       _nextCursor = page.nextCursor;
       hasMore.value = page.hasMore;
       final known = messages.map((m) => m.id).toSet();
-      messages.insertAll(
-        0,
-        page.messages.where((m) => !known.contains(m.id)),
-      );
+      messages.insertAll(0, page.messages.where((m) => !known.contains(m.id)));
       _deduplicateMessages();
       _storage.saveMessages(conversationId!, messages.toList());
     } catch (e) {
@@ -354,7 +495,7 @@ class ChatController extends GetxController {
     replyingTo.value = null;
     final replyTo = quoted == null
         ? null
-        : ChatReplyPreview(id: quoted.id, content: quoted.content);
+        : ChatReplyPreview.fromMessage(quoted);
 
     final now = DateTime.now().toUtc();
     final tempId =
@@ -364,10 +505,7 @@ class ChatController extends GetxController {
     final pending = ChatMessageModel(
       id: tempId,
       conversationId: conversationId ?? '',
-      sender: ChatUserModel(
-        id: _myId.isNotEmpty ? _myId : 'me',
-        name: 'me',
-      ),
+      sender: ChatUserModel(id: _myId.isNotEmpty ? _myId : 'me', name: 'me'),
       content: content,
       status: 'sending',
       createdAt: now.toIso8601String(),
@@ -390,8 +528,7 @@ class ChatController extends GetxController {
     }
 
     _stopTyping();
-    final canSendLive = _socket.isConnected &&
-        !_socket.isFlushing;
+    final canSendLive = _socket.isConnected && !_socket.isFlushing;
     if (canSendLive) {
       _flushingTempIds.add(tempId);
       _liveSendTimers[tempId]?.cancel();
@@ -405,6 +542,123 @@ class ChatController extends GetxController {
         replyTo: replyTo?.id,
         tempId: tempId,
       );
+    }
+  }
+
+  String _newTempId() {
+    final now = DateTime.now().toUtc();
+    return 'temp_${now.millisecondsSinceEpoch}_${_tempCounter++}_'
+        '${_rng.nextInt(0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+  }
+
+  /// Sends [staged] files as ONE message (the server takes up to 10), with
+  /// [caption] as its text. Shows immediately with an upload ring; the
+  /// upload itself runs in [ChatAttachmentUploader] so it survives leaving
+  /// the chat, and the outbox copy survives the app being killed.
+  void sendAttachments(List<StagedAttachment> staged, {String? caption}) {
+    if (staged.isEmpty) return;
+    final text = caption?.trim();
+    final quoted = replyingTo.value;
+    replyingTo.value = null;
+
+    final pending = ChatMessageModel(
+      id: _newTempId(),
+      conversationId: conversationId ?? '',
+      sender: ChatUserModel(id: _myId.isNotEmpty ? _myId : 'me', name: 'me'),
+      content: (text == null || text.isEmpty) ? null : text,
+      attachments: staged.map((s) => s.toLocalAttachment()).toList(),
+      status: 'sending',
+      createdAt: DateTime.now().toUtc().toIso8601String(),
+      replyTo: quoted == null ? null : ChatReplyPreview.fromMessage(quoted),
+    );
+
+    messages.add(pending);
+    _deduplicateMessages();
+    _storage.addPendingMessage(_outboxKey, pending);
+    if (conversationId != null && Get.isRegistered<ChatListController>()) {
+      Get.find<ChatListController>().bumpWithMessage(pending);
+    }
+    _stopTyping();
+    _startUpload(pending);
+  }
+
+  void _startUpload(ChatMessageModel pending) {
+    _uploader.start(
+      pending,
+      conversationId: conversationId,
+      recipientId: recipientId,
+      outboxKey: _outboxKey,
+    );
+  }
+
+  /// Stops an upload in flight and removes its bubble.
+  void cancelUpload(ChatMessageModel msg) {
+    if (_uploader.isActive(msg.id)) {
+      _uploader.cancel(msg.id); // the result handler removes the bubble
+    } else {
+      discardFailed(msg);
+    }
+  }
+
+  /// Removes a message that never reached the server.
+  void discardFailed(ChatMessageModel msg) {
+    _autoRetryUploads.remove(msg.id);
+    waitingUploads.remove(msg.id);
+    _uploader.forget(msg.id);
+    messages.removeWhere((m) => m.id == msg.id);
+    _storage.removePendingByTempId(msg.id);
+    _storage.clearSendRejected(msg.id);
+    unawaited(ChatMediaService.discardStaged(msg.attachments));
+  }
+
+  void _onUploadResult(AttachmentUploadResult result) {
+    final idx = messages.indexWhere((m) => m.id == result.tempId);
+    switch (result) {
+      case AttachmentUploadSucceeded(:final message):
+        waitingUploads.remove(result.tempId);
+        if (conversationId == null && message.conversationId.isNotEmpty) {
+          conversationId = message.conversationId;
+          _socket.joinConversation(conversationId!);
+        }
+        if (message.conversationId != conversationId) return;
+        final existing = messages.indexWhere((m) => m.id == message.id);
+        if (idx != -1 && existing != -1) {
+          messages.removeAt(idx);
+          messages[messages.indexWhere((m) => m.id == message.id)] = message;
+        } else if (idx != -1) {
+          messages[idx] = message;
+        } else if (existing == -1) {
+          messages.add(message);
+        }
+        _deduplicateMessages();
+      case AttachmentUploadStarted():
+        waitingUploads.remove(result.tempId);
+        if (idx != -1 && messages[idx].status != 'sending') {
+          messages[idx] = messages[idx].copyWith(status: 'sending');
+        }
+      case AttachmentUploadCancelled():
+        waitingUploads.remove(result.tempId);
+        if (idx != -1) messages.removeAt(idx);
+      case AttachmentUploadPrepared(:final message):
+        // Same message, its video swapped for the compressed copy.
+        if (idx != -1) messages[idx] = message;
+      case AttachmentUploadFailed(
+        :final message,
+        :final retryable,
+        :final willRetry,
+      ):
+        if (idx == -1) return;
+        messages[idx] = messages[idx].copyWith(status: 'failed');
+        if (willRetry) {
+          waitingUploads.add(result.tempId);
+        } else {
+          waitingUploads.remove(result.tempId);
+        }
+        if (retryable) {
+          _autoRetryUploads.add(result.tempId);
+        } else {
+          SnackbarService.error(message);
+        }
     }
   }
 
@@ -427,15 +681,26 @@ class ChatController extends GetxController {
   void retryMessage(ChatMessageModel msg) {
     final idx = messages.indexWhere((m) => m.id == msg.id);
     if (idx == -1) return;
+    if (msg.attachments.isNotEmpty) {
+      _autoRetryUploads.remove(msg.id);
+      waitingUploads.remove(msg.id);
+      // The user's own Retry overrides an earlier refusal.
+      _storage.clearSendRejected(msg.id);
+      final updated = msg.copyWith(status: 'sending');
+      messages[idx] = updated;
+      _storage.addPendingMessage(_outboxKey, updated);
+      _startUpload(updated);
+      return;
+    }
 
-    final updated = msg.copyWith(
-      status: 'sending',
-    );
+    final updated = msg.copyWith(status: 'sending');
     messages[idx] = updated;
     _deduplicateMessages();
 
     final outboxKey = conversationId ?? recipientId ?? '';
     _storage.addPendingMessage(outboxKey, updated);
+    // An explicit Retry overrides an earlier server refusal.
+    _storage.clearSendRejected(msg.id);
     if (conversationId != null) {
       _storage.saveMessages(conversationId!, messages.toList());
     }
@@ -474,18 +739,23 @@ class ChatController extends GetxController {
         ? messages.indexWhere((m) => m.id == ack.tempId)
         : -1;
 
-    final existingServerIdx =
-        messages.indexWhere((m) => m.id == ack.message.id);
+    final existingServerIdx = messages.indexWhere(
+      (m) => m.id == ack.message.id,
+    );
 
     final localCreatedAt = tempIdx != -1
         ? messages[tempIdx].createdAt
-        : (existingServerIdx != -1 ? messages[existingServerIdx].createdAt : null);
+        : (existingServerIdx != -1
+              ? messages[existingServerIdx].createdAt
+              : null);
 
     final msgToApply = (localCreatedAt != null && localCreatedAt.isNotEmpty)
         ? ack.message.copyWith(createdAt: localCreatedAt)
         : ack.message;
 
-    if (existingServerIdx != -1 && tempIdx != -1 && existingServerIdx != tempIdx) {
+    if (existingServerIdx != -1 &&
+        tempIdx != -1 &&
+        existingServerIdx != tempIdx) {
       // Both server message (from loadMessages) and temp message exist!
       // Remove temp bubble so only 1 copy remains.
       messages.removeAt(tempIdx);
@@ -604,21 +874,59 @@ class ChatController extends GetxController {
     }
   }
 
-  void _onSocketError(String message) {
+  void _onSocketError(ChatSocketError e) {
+    if (e.isAboutASend) {
+      final here =
+          (e.conversationId != null && e.conversationId == conversationId) ||
+          (conversationId == null &&
+              e.recipientId != null &&
+              e.recipientId == recipientId);
+      // A queued message for another chat was refused during a background
+      // retry. It is not about this thread and must not show up here as
+      // "you can't send messages" while this chat works fine.
+      if (!here) return;
+      _markSendFailed(e.tempId!);
+    } else if (_flushingTempIds.isEmpty) {
+      // Nothing of mine is in flight here: the error belongs elsewhere.
+      return;
+    }
     // The text is already user-facing (matches what REST would return, incl.
     // the deliberately generic block/not-connected message).
-    SnackbarService.error(message);
+    SnackbarService.error(e.message);
     // A rejection means an optimistic change may be stale — quietly resync
     // instead of tracking per-action rollbacks.
     loadMessages(silent: true);
   }
 
+  /// The server refused [tempId]: show it as failed now (with Retry) instead
+  /// of a clock that only gives up after the 15 s ack timeout.
+  void _markSendFailed(String tempId) {
+    _liveSendTimers.remove(tempId)?.cancel();
+    _flushingTempIds.remove(tempId);
+    final idx = messages.indexWhere((m) => m.id == tempId);
+    if (idx == -1) return;
+    messages[idx] = messages[idx].copyWith(status: 'failed');
+    if (conversationId != null) {
+      _storage.saveMessages(conversationId!, messages.toList());
+    }
+  }
+
   // ── Message actions (windows are server-enforced; UI pre-checks) ──────────
 
   /// Edit own message within its 24h window.
+  /// Edit, unsend and delete-for-me only exist on the socket. Applied
+  /// offline they would show as done here and might never reach the server,
+  /// so they are refused up front instead.
+  bool _requireConnection() {
+    if (_socket.isConnected) return true;
+    SnackbarService.error("You're offline. Try again when you're back online.");
+    return false;
+  }
+
   void editMessage(ChatMessageModel msg, String newContent) {
     final content = newContent.trim();
     if (content.isEmpty || content == msg.content) return;
+    if (!_requireConnection()) return;
     final idx = messages.indexWhere((m) => m.id == msg.id);
     if (idx != -1) {
       messages[idx] = messages[idx].copyWith(content: content, isEdited: true);
@@ -635,6 +943,7 @@ class ChatController extends GetxController {
   void unsendMessage(ChatMessageModel msg) {
     final idx = messages.indexWhere((m) => m.id == msg.id);
     if (idx == -1) return;
+    if (!_requireConnection()) return;
     messages[idx] = messages[idx].copyWith(isDeleted: true, clearContent: true);
     if (conversationId != null) {
       _storage.saveMessages(conversationId!, messages.toList());
@@ -644,6 +953,7 @@ class ChatController extends GetxController {
 
   /// Hide the message for this user only (realtime socket event).
   void deleteForMe(ChatMessageModel msg) {
+    if (!_requireConnection()) return;
     messages.removeWhere((m) => m.id == msg.id);
     if (conversationId != null) {
       _storage.saveMessages(conversationId!, messages.toList());
@@ -662,8 +972,7 @@ class ChatController extends GetxController {
     if (idx == -1) return;
 
     final original = messages[idx];
-    final others =
-        original.reactions.where((r) => r.userId != _myId).toList();
+    final others = original.reactions.where((r) => r.userId != _myId).toList();
     messages[idx] = original.copyWith(
       reactions: mine == emoji
           ? others
@@ -732,6 +1041,7 @@ class ChatController extends GetxController {
 
   @override
   void onClose() {
+    waitingUploads.close();
     _stopTyping();
     for (final t in _liveSendTimers.values) {
       t.cancel();

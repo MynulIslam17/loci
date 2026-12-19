@@ -49,6 +49,9 @@ class ChatMessageModel {
 
   bool isMine(String myUserId) => sender.id == myUserId;
 
+  bool get hasText => (content ?? '').trim().isNotEmpty;
+  bool get hasAttachments => attachments.isNotEmpty;
+
   /// True while the server still accepts `unsend` (delete for everyone).
   /// Server flag when provided, narrowed by the live countdown window.
   bool get canUnsend => (canUnsendFlag ?? true) && _notExpired(unsendableUntil);
@@ -75,6 +78,7 @@ class ChatMessageModel {
     String? id,
     String? conversationId,
     String? content,
+    List<ChatAttachment>? attachments,
     List<ChatReaction>? reactions,
     bool? isEdited,
     bool? isDeleted,
@@ -87,7 +91,7 @@ class ChatMessageModel {
       conversationId: conversationId ?? this.conversationId,
       sender: sender,
       content: clearContent ? null : (content ?? this.content),
-      attachments: attachments,
+      attachments: clearContent ? const [] : (attachments ?? this.attachments),
       reactions: reactions ?? this.reactions,
       isEdited: isEdited ?? this.isEdited,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -108,11 +112,7 @@ class ChatMessageModel {
       conversationId: (json['conversationId'] ?? '').toString(),
       sender: ChatUserModel.fromJson(json['sender']),
       content: json['content'],
-      attachments:
-          (json['attachments'] as List<dynamic>?)
-              ?.map((e) => ChatAttachment.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const [],
+      attachments: ChatAttachment.listFromJson(json['attachments']),
       reactions:
           (json['reactions'] as List<dynamic>?)
               ?.map((e) => ChatReaction.fromJson(e as Map<String, dynamic>))
@@ -125,7 +125,9 @@ class ChatMessageModel {
       editedAt: json['editedAt']?.toString(),
       unsendableUntil: json['unsendableUntil']?.toString(),
       editableUntil: json['editableUntil']?.toString(),
-      canUnsendFlag: json['canUnsend'] is bool ? json['canUnsend'] as bool : null,
+      canUnsendFlag: json['canUnsend'] is bool
+          ? json['canUnsend'] as bool
+          : null,
       canEditFlag: json['canEdit'] is bool ? json['canEdit'] as bool : null,
       replyTo: switch (json['replyTo']) {
         // Populated preview or a bare message id, depending on the endpoint.
@@ -159,16 +161,38 @@ class ChatMessageModel {
 }
 
 /// Minimal quoted-message preview attached to replies.
+///
+/// The server populates the whole quoted message, so the preview can say
+/// "Photo" or "Voice message" for a reply to an attachment.
 class ChatReplyPreview {
   final String id;
   final String? content;
+  final String? senderId;
+  final List<ChatAttachment> attachments;
 
-  ChatReplyPreview({required this.id, this.content});
+  ChatReplyPreview({
+    required this.id,
+    this.content,
+    this.senderId,
+    this.attachments = const [],
+  });
+
+  factory ChatReplyPreview.fromMessage(ChatMessageModel m) => ChatReplyPreview(
+    id: m.id,
+    content: m.content,
+    senderId: m.sender.id,
+    attachments: m.attachments,
+  );
 
   factory ChatReplyPreview.fromJson(Map<String, dynamic> json) {
+    final sender = json['sender'];
     return ChatReplyPreview(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
       content: json['content']?.toString(),
+      senderId: sender is Map
+          ? (sender['id'] ?? sender['_id'])?.toString()
+          : sender?.toString(),
+      attachments: ChatAttachment.listFromJson(json['attachments']),
     );
   }
 
@@ -176,22 +200,112 @@ class ChatReplyPreview {
     return {
       'id': id,
       if (content != null) 'content': content,
+      if (senderId != null) 'sender': senderId,
+      if (attachments.isNotEmpty)
+        'attachments': attachments.map((e) => e.toJson()).toList(),
     };
   }
 }
 
+/// Server attachment kinds (`AttachmentType` on the backend).
+abstract final class AttachmentKind {
+  static const image = 'image';
+  static const video = 'video';
+  static const audio = 'audio';
+  static const document = 'document';
+}
+
+/// One file on a message, as stored by the server, or a local file that is
+/// still uploading ([localPath] set, [url] empty).
 class ChatAttachment {
   final String url;
-  final String type; // image | video | file | audio
+  final String type; // image | video | audio | document
   final String? originalName;
+  final String? filename;
+  final String? mimeType;
+  final int? size;
 
-  ChatAttachment({required this.url, required this.type, this.originalName});
+  /// On-device copy: the file being uploaded, or the one just sent (so my own
+  /// photo doesn't flash while the network copy loads). May have been purged
+  /// by the OS; always fall back to [url].
+  final String? localPath;
+
+  /// Voice notes: length recorded on this device, when known.
+  final int? durationMs;
+
+  ChatAttachment({
+    required this.url,
+    required this.type,
+    this.originalName,
+    this.filename,
+    this.mimeType,
+    this.size,
+    this.localPath,
+    this.durationMs,
+  });
+
+  bool get isImage => type == AttachmentKind.image;
+  bool get isVideo => type == AttachmentKind.video;
+  bool get isAudio => type == AttachmentKind.audio;
+  bool get isDocument => !isImage && !isVideo && !isAudio;
+
+  /// Name to show for a file.
+  String get displayName {
+    final n = originalName ?? filename;
+    if (n != null && n.isNotEmpty) return n;
+    final last = Uri.tryParse(url)?.pathSegments.lastOrNull;
+    return (last == null || last.isEmpty) ? 'File' : last;
+  }
+
+  /// Lower-case extension without the dot, or ''.
+  String get extension {
+    final name = displayName;
+    final dot = name.lastIndexOf('.');
+    return dot == -1 ? '' : name.substring(dot + 1).toLowerCase();
+  }
+
+  ChatAttachment copyWith({
+    String? localPath,
+    int? durationMs,
+    String? originalName,
+    String? mimeType,
+    int? size,
+  }) => ChatAttachment(
+    url: url,
+    type: type,
+    originalName: originalName ?? this.originalName,
+    filename: filename,
+    mimeType: mimeType ?? this.mimeType,
+    size: size ?? this.size,
+    localPath: localPath ?? this.localPath,
+    durationMs: durationMs ?? this.durationMs,
+  );
+
+  static List<ChatAttachment> listFromJson(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => ChatAttachment.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
 
   factory ChatAttachment.fromJson(Map<String, dynamic> json) {
+    final rawType = (json['type'] ?? '').toString();
     return ChatAttachment(
-      url: json['url'] ?? '',
-      type: json['type'] ?? 'file',
-      originalName: json['originalName'],
+      url: (json['url'] ?? '').toString(),
+      // Older payloads said "file"; the server enum says "document".
+      type: switch (rawType) {
+        AttachmentKind.image ||
+        AttachmentKind.video ||
+        AttachmentKind.audio => rawType,
+        _ => AttachmentKind.document,
+      },
+      originalName: json['originalName']?.toString(),
+      filename: json['filename']?.toString(),
+      mimeType: json['mimeType']?.toString(),
+      size: (json['size'] as num?)?.toInt(),
+      localPath: json['localPath']?.toString(),
+      durationMs: (json['durationMs'] as num?)?.toInt(),
     );
   }
 
@@ -200,6 +314,11 @@ class ChatAttachment {
       'url': url,
       'type': type,
       if (originalName != null) 'originalName': originalName,
+      if (filename != null) 'filename': filename,
+      if (mimeType != null) 'mimeType': mimeType,
+      if (size != null) 'size': size,
+      if (localPath != null) 'localPath': localPath,
+      if (durationMs != null) 'durationMs': durationMs,
     };
   }
 }
@@ -222,9 +341,6 @@ class ChatReaction {
   }
 
   Map<String, dynamic> toJson() {
-    return {
-      'user': userId,
-      'emoji': emoji,
-    };
+    return {'user': userId, 'emoji': emoji};
   }
 }

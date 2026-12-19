@@ -15,9 +15,6 @@ class NewChatController extends GetxController {
   final NetworkService _networkService;
   final ChatService _chatService;
 
-  /// Cached connections are served instantly; a silent background refresh
-  /// only runs when the cache is older than this.
-  static const Duration _cacheTtl = Duration(minutes: 2);
   DateTime? _lastFetchedAt;
   bool _isFetching = false;
 
@@ -49,14 +46,13 @@ class NewChatController extends GetxController {
   void markStale() => _lastFetchedAt = null;
 
   /// Called every time the picker opens. Shows the cached list instantly and
-  /// only hits the network on first open, after an error, or when stale.
+  /// always revalidates it in the background: a connection can appear at any
+  /// moment without this device doing anything (someone scanned *my* QR), so
+  /// a time-based cache would hide that new person until it expired.
   Future<void> ensureLoaded() async {
     final neverLoaded = connections.isEmpty && _lastFetchedAt == null;
     if (neverLoaded || errorMessage.value != null) return fetchConnections();
-
-    final isStale = _lastFetchedAt == null ||
-        DateTime.now().difference(_lastFetchedAt!) > _cacheTtl;
-    if (isStale) return _refreshSilently();
+    return _refreshSilently();
   }
 
   /// Full load with spinner — first open and explicit retry.
@@ -98,8 +94,9 @@ class NewChatController extends GetxController {
   /// Creates (or reuses — the endpoint is idempotent) the direct conversation
   /// with [connection]. Returns null and shows a snackbar on failure.
   Future<ConversationModel?> startChat(ConnectionModel connection) async {
-    final userId =
-        connection.userId.isNotEmpty ? connection.userId : connection.id;
+    final userId = connection.userId.isNotEmpty
+        ? connection.userId
+        : connection.id;
     if (userId.isEmpty || startingUserId.value != null) return null;
 
     startingUserId.value = userId;

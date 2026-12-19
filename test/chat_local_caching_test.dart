@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hive/hive.dart';
+import 'package:loci/core/network/network_caller.dart';
 import 'package:loci/core/services/socket/chat_socket_service.dart';
 import 'package:loci/core/storage/hive_storage_service.dart';
+import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/auth/data/models/user_model.dart';
 import 'package:loci/features/auth/domain/services/auth_service.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
@@ -58,6 +60,42 @@ class FakeChatService implements ChatService {
 
   @override
   Future<void> deleteConversation(String conversationId) async {}
+
+  @override
+  Future<ChatMessageModel> sendMessageWithAttachments(
+    String conversationId, {
+    required List<UploadPart> parts,
+    String? content,
+    String? replyTo,
+    String? tempId,
+    void Function(double progress)? onProgress,
+    Future<void>? abortTrigger,
+    Duration? responseTimeout,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<List<ChatUserModel>> getBlockedUsers() async => const [];
+
+  @override
+  Future<void> blockUser(String userId) async {}
+
+  @override
+  Future<void> unblockUser(String userId) async {}
+
+  @override
+  Future<void> reportUser(
+    String userId, {
+    required String reason,
+    String? description,
+  }) async {}
+
+  @override
+  Future<void> reportMessage(
+    String messageId, {
+    String? authorId,
+    required String reason,
+    String? description,
+  }) async {}
 
   @override
   Future<void> deleteMessageForMe(String messageId) async {}
@@ -263,14 +301,23 @@ void main() {
 
         final attachment = ChatAttachment(
           url: 'https://file.pdf',
-          type: 'file',
+          type: 'document',
           originalName: 'document.pdf',
+          mimeType: 'application/pdf',
+          size: 2048,
         );
         final aJson = attachment.toJson();
         final restoredA = ChatAttachment.fromJson(aJson);
         expect(restoredA.url, 'https://file.pdf');
-        expect(restoredA.type, 'file');
+        expect(restoredA.type, 'document');
         expect(restoredA.originalName, 'document.pdf');
+        expect(restoredA.mimeType, 'application/pdf');
+        expect(restoredA.size, 2048);
+        // Older payloads said "file"; it reads as the server's "document".
+        expect(
+          ChatAttachment.fromJson({'url': 'u', 'type': 'file'}).type,
+          'document',
+        );
       },
     );
 
@@ -637,6 +684,196 @@ void main() {
           );
           expect(hiveService.getCachedMessages('conv_123').length, 2);
 
+          controller.onClose();
+        },
+      );
+
+      // AuthController.onInit clears the user it was registered with.
+      void signIn() => Get.find<AuthController>().userModelRx.value = UserModel(
+        id: 'my_user_id',
+        name: 'Me',
+        email: 'me@example.com',
+        role: 'user',
+        status: 'active',
+        createdAt: '2026-08-15T10:00:00.000Z',
+      );
+
+      ChatMessageModel pendingPhoto({String name = 'beach.jpg'}) =>
+          ChatMessageModel(
+            id: 'temp_photo_1',
+            conversationId: 'conv_att',
+            sender: ChatUserModel(id: 'my_user_id', name: 'Me'),
+            content: 'Lol',
+            status: 'sending',
+            createdAt: '2026-12-19T06:40:00.000Z',
+            attachments: [
+              ChatAttachment(
+                url: '',
+                type: 'image',
+                originalName: name,
+                mimeType: 'image/jpeg',
+                size: 400000,
+              ),
+            ],
+          );
+
+      ChatMessageModel storedPhoto() => ChatMessageModel(
+        id: 'msg_photo_server',
+        conversationId: 'conv_att',
+        sender: ChatUserModel(id: 'my_user_id', name: 'Me'),
+        content: 'Lol',
+        createdAt: '2026-12-19T06:40:20.000Z',
+        attachments: [
+          ChatAttachment(
+            url: 'https://s3/uploads/messages/x.jpg',
+            type: 'image',
+            originalName: 'beach.jpg',
+            mimeType: 'image/jpeg',
+            size: 400000,
+          ),
+        ],
+      );
+
+      test(
+        'An attachment send the server stored while the app never heard back '
+        'shows once, not as a sent copy plus a failed one',
+        () async {
+          signIn();
+          hiveService.addPendingMessage('conv_att', pendingPhoto());
+          fakeService.messagesToReturn = [storedPhoto()];
+
+          final controller = ChatController(
+            fakeService,
+            conversationId: 'conv_att',
+            recipientId: null,
+            other: ChatUserModel(id: 'other_user', name: 'Partner'),
+            storage: hiveService,
+          );
+          controller.onInit();
+          await Future.delayed(const Duration(milliseconds: 50));
+
+          expect(controller.messages.map((m) => m.id), ['msg_photo_server']);
+          expect(hiveService.getPendingMessages('conv_att'), isEmpty);
+          controller.onClose();
+        },
+      );
+
+      test('An attachment send interrupted by the app closing reads as waiting '
+          'to send, not as an error', () async {
+        signIn();
+        hiveService.addPendingMessage('conv_att', pendingPhoto());
+        fakeService.messagesToReturn = [];
+
+        final controller = ChatController(
+          fakeService,
+          conversationId: 'conv_att',
+          recipientId: null,
+          other: ChatUserModel(id: 'other_user', name: 'Partner'),
+          storage: hiveService,
+        );
+        controller.onInit();
+        await Future.delayed(const Duration(milliseconds: 50));
+
+        expect(controller.messages.single.status, 'failed');
+        expect(controller.waitingUploads, contains('temp_photo_1'));
+        controller.onClose();
+      });
+
+      test(
+        'An attachment send the server refused stays "Not sent", not waiting',
+        () async {
+          signIn();
+          hiveService.addPendingMessage('conv_att', pendingPhoto());
+          hiveService.markSendRejected('temp_photo_1');
+          fakeService.messagesToReturn = [];
+
+          final controller = ChatController(
+            fakeService,
+            conversationId: 'conv_att',
+            recipientId: null,
+            other: ChatUserModel(id: 'other_user', name: 'Partner'),
+            storage: hiveService,
+          );
+          controller.onInit();
+          await Future.delayed(const Duration(milliseconds: 50));
+
+          expect(controller.messages.single.status, 'failed');
+          expect(controller.waitingUploads, isEmpty);
+          controller.onClose();
+        },
+      );
+
+      test(
+        'Edit, unsend and delete-for-me are refused while offline instead of '
+        'showing a change that may never reach the server',
+        () async {
+          signIn();
+          final sent = ChatMessageModel(
+            id: 'msg_1',
+            conversationId: 'conv_att',
+            sender: ChatUserModel(id: 'my_user_id', name: 'Me'),
+            content: 'Original',
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          );
+          hiveService.saveMessages('conv_att', [sent]);
+          fakeService.messagesToReturn = [sent];
+          final errors = <String>[];
+          SnackbarService.errorInterceptor = (m) {
+            errors.add(m);
+            return true;
+          };
+          addTearDown(() => SnackbarService.errorInterceptor = null);
+
+          final controller = ChatController(
+            fakeService,
+            conversationId: 'conv_att',
+            recipientId: null,
+            other: ChatUserModel(id: 'other_user', name: 'Partner'),
+            storage: hiveService,
+          );
+          controller.onInit();
+          await Future.delayed(const Duration(milliseconds: 50));
+
+          // The socket was never connected in this test.
+          controller.editMessage(controller.messages.single, 'Changed');
+          controller.unsendMessage(controller.messages.single);
+          controller.deleteForMe(controller.messages.single);
+
+          final m = controller.messages.single;
+          expect(m.content, 'Original');
+          expect(m.isDeleted, isFalse);
+          expect(errors.length, 3);
+          controller.onClose();
+        },
+      );
+
+      test(
+        'A different attachment send is not mistaken for the stored one',
+        () async {
+          signIn();
+          hiveService.addPendingMessage(
+            'conv_att',
+            pendingPhoto(name: 'other.jpg'),
+          );
+          fakeService.messagesToReturn = [storedPhoto()];
+
+          final controller = ChatController(
+            fakeService,
+            conversationId: 'conv_att',
+            recipientId: null,
+            other: ChatUserModel(id: 'other_user', name: 'Partner'),
+            storage: hiveService,
+          );
+          controller.onInit();
+          await Future.delayed(const Duration(milliseconds: 50));
+
+          expect(controller.messages.length, 2);
+          final pending = controller.messages.firstWhere(
+            (m) => m.id == 'temp_photo_1',
+          );
+          // Interrupted, so shown as not sent (and queued to resume).
+          expect(pending.status, 'failed');
+          expect(hiveService.getPendingMessages('conv_att').length, 1);
           controller.onClose();
         },
       );

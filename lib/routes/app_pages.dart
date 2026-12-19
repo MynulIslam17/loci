@@ -1,3 +1,4 @@
+import 'package:loci/features/profile/presentation/pages/user_profile_screen.dart';
 import 'package:get/get.dart';
 import 'package:loci/features/auth/presentation/bindings/auth_binding.dart';
 import 'package:loci/features/checkin/presentation/bindings/checkin_binding.dart';
@@ -43,6 +44,7 @@ import 'package:loci/features/routes/presentation/pages/explore_routes_screen.da
 import 'package:loci/features/routes/presentation/pages/route_details_screen.dart';
 import 'package:loci/features/location/presentation/bindings/live_navigation_binding.dart';
 import 'package:loci/features/location/presentation/pages/live_navigation_screen.dart';
+import 'package:loci/features/chat/presentation/pages/blocked_users_screen.dart';
 import 'package:loci/features/chat/presentation/pages/chat_list_screen.dart';
 import 'package:loci/features/chat/presentation/pages/message_screen.dart';
 import 'package:loci/features/qr_code/presentation/bindings/qr_code_binding.dart';
@@ -359,6 +361,11 @@ abstract class AppPages {
     //appbar screen
     GetPage(name: AppRoutes.chatList, page: () => ChatListScreen()),
     GetPage(name: AppRoutes.message, page: () => MessageScreen()),
+    GetPage(name: AppRoutes.userProfile, page: () => const UserProfileScreen()),
+    GetPage(
+      name: AppRoutes.blockedUsers,
+      page: () => const BlockedUsersScreen(),
+    ),
     GetPage(
       name: AppRoutes.notification,
       page: () => NotificationScreen(),

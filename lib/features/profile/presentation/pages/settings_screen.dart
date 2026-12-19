@@ -32,6 +32,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       hasToggle: false,
     ),
     _SettingsItem(
+      icon: Icons.block_rounded,
+      title: "Blocked Users",
+      hasToggle: false,
+    ),
+    _SettingsItem(
       icon: Icons.delete_outline,
       title: "Delete Account",
       hasToggle: false,
@@ -63,6 +68,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         break;
       case "Change Password":
         Get.toNamed(AppRoutes.changePassword);
+        break;
+      case "Blocked Users":
+        Get.toNamed(AppRoutes.blockedUsers);
         break;
       case "Delete Account":
         Get.toNamed(AppRoutes.deleteAccount);

@@ -5,15 +5,16 @@ import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
 import 'package:loci/features/chat/data/models/conversation_model.dart';
+import 'package:loci/features/chat/presentation/controllers/chat_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_avatar.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_list_shimmer.dart';
+import 'package:loci/features/chat/presentation/widgets/chat_search_field.dart';
 import 'package:loci/features/chat/presentation/widgets/new_chat_sheet.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/adaptive_refresh.dart';
 import 'package:loci/shared/widgets/confirm_dialog.dart';
 import 'package:loci/shared/widgets/custom_appbar.dart';
-import 'package:loci/shared/widgets/custom_text_field.dart';
 import 'package:loci/shared/widgets/empty_state.dart';
 import 'package:loci/shared/widgets/error_state.dart';
 import 'package:loci/shared/widgets/scroll_away_search_app_bar.dart';
@@ -28,7 +29,8 @@ class ChatListScreen extends StatefulWidget {
 }
 
 class _ChatListScreenState extends State<ChatListScreen> {
-  static const double _searchBlockHeight = 68;
+  /// Large "Chats" title plus the search pill, which scroll with the list.
+  static const double _headerHeight = 114;
   static const String _searchHint = 'Search chats';
 
   final ChatListController controller = Get.find<ChatListController>();
@@ -47,7 +49,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
     _appBarSearch = ScrollAwaySearch(
       scrollController: _scroll,
       pageFocusNode: _searchFocusNode,
-      threshold: _searchBlockHeight - 8,
+      threshold: _headerHeight - 12,
     );
     controller.fetchConversations();
   }
@@ -82,32 +84,72 @@ class _ChatListScreenState extends State<ChatListScreen> {
       backgroundColor: colorScheme.surface,
       appBar: CustomAppbar(
         title: 'Chats',
-        titleWidget: SearchAppBarTitle(
-          search: _appBarSearch,
-          title: 'Chats',
-          controller: _searchController,
-          hintText: _searchHint,
-          onChanged: _onSearchChanged,
-          onSubmitted: _onSearchChanged,
-          onClear: _clearSearch,
+        showBottomBorder: false,
+        // The large title below says "Chats" until it scrolls away; only
+        // then does the bar show it.
+        titleWidget: ListenableBuilder(
+          listenable: _appBarSearch,
+          builder: (context, child) => AnimatedOpacity(
+            duration: const Duration(milliseconds: 180),
+            opacity: _appBarSearch.isOpen || _appBarSearch.scrolledAway ? 1 : 0,
+            child: child,
+          ),
+          child: SearchAppBarTitle(
+            search: _appBarSearch,
+            title: 'Chats',
+            controller: _searchController,
+            hintText: _searchHint,
+            onChanged: _onSearchChanged,
+            onSubmitted: _onSearchChanged,
+            onClear: _clearSearch,
+          ),
         ),
         actions: [
           SearchAppBarAction(search: _appBarSearch, tooltip: _searchHint),
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            position: PopupMenuPosition.under,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            icon: Icon(Icons.more_vert_rounded, color: colorScheme.onSurface),
+            onSelected: (v) {
+              if (v == 'blocked') Get.toNamed(AppRoutes.blockedUsers);
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'blocked',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.block_rounded,
+                      size: 20,
+                      color: colorScheme.onSurface,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'Blocked users',
+                      style: AppTextStyle.textSm(
+                        color: colorScheme.onSurface,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: FloatingActionButton(
         heroTag: 'new-chat',
+        tooltip: 'New chat',
         backgroundColor: colorScheme.primary,
         foregroundColor: Colors.white,
+        elevation: 3,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         onPressed: _openNewChat,
-        icon: const Icon(Icons.edit_square, size: 20),
-        label: Text(
-          'New chat',
-          style: AppTextStyle.textSm(
-            color: Colors.white,
-            weight: FontWeight.w700,
-          ),
-        ),
+        child: const Icon(Icons.add_comment_rounded, size: 26),
       ),
       body: AdaptiveRefresh(
         onRefresh: () => controller.fetchConversations(isRefresh: true),
@@ -130,7 +172,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
-                SliverToBoxAdapter(child: _buildSearchField(colorScheme)),
+                SliverToBoxAdapter(child: _buildHeader(colorScheme)),
                 ..._buildContent(ctrl, items, query),
               ],
             );
@@ -140,24 +182,31 @@ class _ChatListScreenState extends State<ChatListScreen> {
     );
   }
 
-  Widget _buildSearchField(ColorScheme colorScheme) {
+  Widget _buildHeader(ColorScheme colorScheme) {
     return SizedBox(
-      height: _searchBlockHeight,
+      height: _headerHeight,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: CustomTextField(
-          controller: _searchController,
-          focusNode: _searchFocusNode,
-          hintText: _searchHint,
-          borderColor: colorScheme.outline,
-          fontSize: 14,
-          textColor: colorScheme.onSurface,
-          hintTextColor: colorScheme.onSurfaceVariant,
-          onChanged: _onSearchChanged,
-          showClearButton: true,
-          onClear: _clearSearch,
-          textInputAction: TextInputAction.search,
-          prefixIcon: Icon(Icons.search_rounded, color: colorScheme.primary),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Text(
+              'Chats',
+              style: AppTextStyle.textLg(
+                color: colorScheme.onSurface,
+                weight: FontWeight.w800,
+              ).copyWith(fontSize: 30, height: 1.15, letterSpacing: -0.5),
+            ),
+            const SizedBox(height: 12),
+            ChatSearchField(
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              hintText: _searchHint,
+              onChanged: _onSearchChanged,
+              onClear: _clearSearch,
+            ),
+          ],
         ),
       ),
     );
@@ -216,6 +265,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
         itemCount: items.length,
         itemBuilder: (context, index) => _ConversationTile(
           conversation: items[index],
+          showDivider: index < items.length - 1,
           myId: _myId,
           controller: ctrl,
           onOpen: _appBarSearch.unfocusAll,
@@ -270,6 +320,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
 class _ConversationTile extends StatelessWidget {
   const _ConversationTile({
     required this.conversation,
+    required this.showDivider,
     required this.myId,
     required this.controller,
     required this.onOpen,
@@ -277,6 +328,7 @@ class _ConversationTile extends StatelessWidget {
   });
 
   final ConversationModel conversation;
+  final bool showDivider;
   final String myId;
   final ChatListController controller;
   final VoidCallback onOpen;
@@ -313,105 +365,120 @@ class _ConversationTile extends StatelessWidget {
       },
       onLongPress: () => onDelete(conv),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.only(left: 16),
         child: Row(
           children: [
             ChatAvatar(
               name: other?.name ?? '',
               avatarUrl: other?.avatar,
-              size: 54,
+              size: 52,
               showOnlineDot: online,
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          other?.name ?? 'Unknown',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.textMd(
-                            color: colorScheme.onSurface,
-                            weight: hasUnread
-                                ? FontWeight.w700
-                                : FontWeight.w600,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(0, 14, 16, 14),
+                decoration: BoxDecoration(
+                  border: showDivider
+                      ? Border(
+                          bottom: BorderSide(
+                            color: colorScheme.onSurface.withValues(
+                              alpha: 0.07,
+                            ),
+                            width: 0.8,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        isPending
-                            ? 'Sending…'
-                            : _timeLabel(conv.lastActivityAt),
-                        style: AppTextStyle.textXs(
-                          color: isPending
-                              ? _pendingColor
-                              : hasUnread
-                              ? colorScheme.primary
-                              : colorScheme.onSurfaceVariant,
-                          weight: hasUnread || isPending
-                              ? FontWeight.w700
-                              : FontWeight.w400,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      if (!isTyping && _lastMessageIsMine(conv)) ...[
-                        _statusTick(conv.lastMessage!.status, colorScheme),
-                        const SizedBox(width: 4),
-                      ],
-                      Expanded(
-                        child: Text(
-                          isTyping ? 'typing…' : _previewText(conv),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: isTyping
-                              ? AppTextStyle.textSm(
-                                  color: colorScheme.primary,
-                                  weight: FontWeight.w600,
-                                ).copyWith(fontStyle: FontStyle.italic)
-                              : AppTextStyle.textSm(
-                                  color: hasUnread
-                                      ? colorScheme.onSurface
-                                      : colorScheme.onSurfaceVariant,
-                                  weight: hasUnread
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                ),
-                        ),
-                      ),
-                      if (hasUnread) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7),
-                          constraints: const BoxConstraints(
-                            minWidth: 22,
-                            minHeight: 22,
-                          ),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: colorScheme.primary,
-                            borderRadius: BorderRadius.circular(11),
-                          ),
+                        )
+                      : null,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
                           child: Text(
-                            unread > 99 ? '99+' : '$unread',
-                            style: AppTextStyle.textXs(
-                              color: Colors.white,
-                              weight: FontWeight.w700,
+                            other?.name ?? 'Unknown',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.textMd(
+                              color: colorScheme.onSurface,
+                              weight: hasUnread
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                            ).copyWith(letterSpacing: -0.2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          isPending
+                              ? 'Sending…'
+                              : _timeLabel(conv.lastActivityAt),
+                          style: AppTextStyle.textXs(
+                            color: isPending
+                                ? _pendingColor
+                                : hasUnread
+                                ? colorScheme.primary
+                                : colorScheme.onSurfaceVariant,
+                            weight: hasUnread || isPending
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (!isTyping && _lastMessageIsMine(conv)) ...[
+                          _statusTick(conv.lastMessage!.status, colorScheme),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
+                          child: Text(
+                            isTyping ? 'typing…' : _previewText(conv),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: isTyping
+                                ? AppTextStyle.textSm(
+                                    color: colorScheme.primary,
+                                    weight: FontWeight.w600,
+                                  ).copyWith(fontStyle: FontStyle.italic)
+                                : AppTextStyle.textSm(
+                                    color: hasUnread
+                                        ? colorScheme.onSurface
+                                        : colorScheme.onSurfaceVariant,
+                                    weight: hasUnread
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                          ),
+                        ),
+                        if (hasUnread) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            constraints: const BoxConstraints(
+                              minWidth: 20,
+                              minHeight: 20,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              unread > 99 ? '99+' : '$unread',
+                              style: AppTextStyle.textXs(
+                                color: Colors.white,
+                                weight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -475,16 +542,14 @@ class _ConversationTile extends StatelessWidget {
           ? 'You unsent a message'
           : '${conv.other(myId)?.name ?? 'They'} unsent a message';
     }
+    // Says who wrote the last line, so a thread never reads as if the other
+    // person said what I sent.
+    final prefix = _lastMessageIsMine(conv) ? 'You: ' : '';
     // Attachment-only messages have no text: describe the attachment.
     if ((lm.content ?? '').isEmpty && lm.attachments.isNotEmpty) {
-      return switch (lm.attachments.first.type) {
-        'image' => '📷 Photo',
-        'video' => '🎥 Video',
-        'audio' => '🎤 Voice message',
-        _ => '📎 File',
-      };
+      return prefix + ChatController.describeAttachments(lm.attachments);
     }
-    return lm.content ?? '';
+    return '$prefix${lm.content ?? ''}';
   }
 
   String _timeLabel(String? iso) {

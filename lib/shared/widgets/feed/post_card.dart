@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:loci/features/profile/presentation/user_profile_navigation.dart';
+import 'package:loci/routes/app_routes.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/browse_business/data/models/browse_business_model.dart';
 import 'package:loci/shared/models/post_card_view_model.dart';
@@ -78,6 +81,26 @@ class PostCardWidget extends StatelessWidget {
     this.avatarRevision = 0,
   });
 
+  /// A person's post opens their profile; a post shown as a business opens
+  /// the business page. Nothing to open: not tappable.
+  VoidCallback? _profileTap(PostCardViewModel vm, String image) {
+    if (vm.authorId.isNotEmpty) {
+      return () => UserProfileNavigation.open(
+        userId: vm.authorId,
+        name: vm.userName,
+        avatar: image,
+      );
+    }
+    final businessId = vm.businessId;
+    if (businessId != null && businessId.isNotEmpty) {
+      return () => Get.toNamed(
+        AppRoutes.businessProfile,
+        arguments: {'businessId': businessId},
+      );
+    }
+    return null;
+  }
+
   bool get _hasPollOptions =>
       viewModel.pollOptions != null && viewModel.pollOptions!.isNotEmpty;
 
@@ -116,6 +139,7 @@ class PostCardWidget extends StatelessWidget {
               isModerator: vm.isModerator,
               onDelete: onDelete,
               onReport: onReport,
+              onProfileTap: _profileTap(vm, headerImage),
             ),
             const SizedBox(height: 8),
             ExpandableText(text: vm.text, trimLines: 2),

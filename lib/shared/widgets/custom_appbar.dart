@@ -13,7 +13,12 @@ class CustomAppbar extends StatelessWidget implements PreferredSizeWidget {
     this.bottom,
     this.elevation,
     this.titleWidget,
+    this.showBottomBorder = true,
   });
+
+  /// The hairline under the iOS bar. Off for a page whose own large title
+  /// sits right below the bar.
+  final bool showBottomBorder;
 
   final String title;
 
@@ -59,14 +64,16 @@ class CustomAppbar extends StatelessWidget implements PreferredSizeWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.transparent,
-                    border: Border(
-                      bottom: BorderSide(
-                        color: colors.outlineVariant.withValues(
-                          alpha: isDark ? 0.2 : 0.35,
-                        ),
-                        width: 0.5,
-                      ),
-                    ),
+                    border: !showBottomBorder
+                        ? null
+                        : Border(
+                            bottom: BorderSide(
+                              color: colors.outlineVariant.withValues(
+                                alpha: isDark ? 0.2 : 0.35,
+                              ),
+                              width: 0.5,
+                            ),
+                          ),
                   ),
                 ),
               ),

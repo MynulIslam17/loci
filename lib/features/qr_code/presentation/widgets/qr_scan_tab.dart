@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:loci/core/constants/app_text_style.dart';
 import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/checkin/presentation/widgets/camera_permission_view.dart';
 import 'package:loci/features/checkin/presentation/widgets/scanner_overlay.dart';
+import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/qr_code/presentation/controllers/my_qr_code_controller.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -139,6 +142,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
 
   Future<void> _restartCamera() async {
     if (!mounted || !widget.isActive) return;
+    if (_cameraPermission.value != _CameraPermission.granted) return;
     try {
       if (!widget.scannerController.value.isRunning) {
         await widget.scannerController.start();
@@ -154,7 +158,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _onQrDetected(String code) async {
+  Future<void> _onQrDetected(String code, {bool fromPhoto = false}) async {
     if (code.isEmpty ||
         _isProcessingScan.value ||
         widget.controller.isConnecting ||
@@ -164,7 +168,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
 
     _isProcessingScan.value = true;
     try {
-      await widget.scannerController.stop();
+      if (!fromPhoto) await widget.scannerController.stop();
       final result = await widget.controller.connectViaQr(code);
       if (!mounted || !widget.isActive) return;
 
@@ -187,6 +191,74 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
     }
   }
 
+  /// Reads a QR from a saved picture — e.g. the card another member saved
+  /// with "Download" and sent over. Works without the camera.
+  Future<void> _scanFromPhoto() async {
+    if (_isProcessingScan.value || widget.controller.isConnecting) return;
+    final XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } catch (_) {
+      SnackbarService.error('Could not open your photos');
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    _isProcessingScan.value = true;
+    String code = '';
+    try {
+      final capture = await widget.scannerController.analyzeImage(
+        picked.path,
+        formats: const [BarcodeFormat.qrCode],
+      );
+      code = capture?.barcodes.firstOrNull?.rawValue?.trim() ?? '';
+    } on UnsupportedError {
+      // mobile_scanner cannot read image files on the iOS Simulator.
+      _isProcessingScan.value = false;
+      SnackbarService.error("This device can't read QR codes from photos");
+      return;
+    } catch (e) {
+      debugPrint('QR photo scan failed: $e');
+      code = '';
+    } finally {
+      _isProcessingScan.value = false;
+    }
+    if (!mounted) return;
+    if (code.isEmpty) {
+      SnackbarService.error('No QR code found in that photo');
+      return;
+    }
+    await _onQrDetected(code, fromPhoto: true);
+  }
+
+  /// Debug builds only: type or paste a code instead of scanning one.
+  Future<void> _scanFromTypedCode() async {
+    final input = TextEditingController();
+    final code = await Get.dialog<String>(
+      AlertDialog(
+        title: const Text('Enter a QR code (debug)'),
+        content: TextField(
+          key: const Key('qr_debug_code_field'),
+          controller: input,
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+        ),
+        actions: [
+          TextButton(onPressed: Get.back, child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Get.back(result: input.text.trim()),
+            child: const Text('Scan'),
+          ),
+        ],
+      ),
+    );
+    // Not disposed here: the dialog's field still uses it while it animates
+    // out. It is garbage once the dialog is gone.
+    if (!mounted || code == null || code.isEmpty) return;
+    await _onQrDetected(code, fromPhoto: true);
+  }
+
   Future<void> _toggleTorch() async {
     await widget.scannerController.toggleTorch();
     _torchOn.value = !_torchOn.value;
@@ -200,7 +272,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
           return const Center(child: CircularProgressIndicator());
         case _CameraPermission.denied:
         case _CameraPermission.permanentlyDenied:
-          return CameraPermissionView(
+          final permissionView = CameraPermissionView(
             permanentlyDenied:
                 _cameraPermission.value == _CameraPermission.permanentlyDenied,
             onAllow: _requestCameraPermission,
@@ -210,6 +282,14 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
                 _cameraPermission.value == _CameraPermission.permanentlyDenied
                 ? 'Enable camera access in Settings to scan connection QR codes.'
                 : 'We need your camera to scan another member\'s QR code.',
+          );
+          // A saved QR picture can still be read without the camera.
+          return Column(
+            children: [
+              Expanded(child: permissionView),
+              _scanFromPhotoButton(context.colorScheme),
+              const SizedBox(height: 24),
+            ],
           );
         case _CameraPermission.granted:
           return _buildScanner(context);
@@ -276,6 +356,7 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 24),
+          _scanFromPhotoButton(colorScheme),
           if (showCamera)
             Obx(
               () => TextButton.icon(
@@ -291,6 +372,25 @@ class _QrScanTabState extends State<QrScanTab> with WidgetsBindingObserver {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _scanFromPhotoButton(ColorScheme colorScheme) {
+    return Obx(
+      () => TextButton.icon(
+        key: const Key('qr_scan_from_photo'),
+        onPressed: widget.controller.isConnecting || _isProcessingScan.value
+            ? null
+            : _scanFromPhoto,
+        // Debug builds only: type a code. Simulators have no camera and
+        // cannot read photos, so this is how QA reaches the post-scan flow.
+        onLongPress: kDebugMode ? _scanFromTypedCode : null,
+        icon: const Icon(Icons.photo_library_outlined, size: 20),
+        label: Text(
+          'Scan from photo',
+          style: AppTextStyle.textSm(color: colorScheme.primary),
+        ),
       ),
     );
   }

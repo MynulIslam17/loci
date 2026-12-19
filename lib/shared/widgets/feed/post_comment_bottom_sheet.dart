@@ -182,6 +182,9 @@ class _HomeCommentSheetState extends State<_HomeCommentSheet> {
         currentUserImage: widget.currentUserImage,
         isLoading: ctrl.isLoading.value,
         isSending: ctrl.isPosting.value,
+        // Without these a failed load looked like "No comments yet".
+        loadErrorMessage: ctrl.errorMessage.value,
+        onRetry: () => ctrl.fetchComments(questionId: widget.questionId),
         onSendTap: (text) =>
             ctrl.postComment(content: text, questionId: widget.questionId),
       ),

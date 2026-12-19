@@ -5,10 +5,10 @@ import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/new_chat_controller.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_avatar.dart';
+import 'package:loci/features/chat/presentation/widgets/chat_search_field.dart';
 import 'package:loci/features/network/data/models/connection_item.dart';
 import 'package:loci/routes/app_routes.dart';
 import 'package:loci/shared/widgets/app_skeleton.dart';
-import 'package:loci/shared/widgets/custom_text_field.dart';
 import 'package:loci/shared/widgets/empty_state.dart';
 import 'package:loci/shared/widgets/error_state.dart';
 
@@ -96,55 +96,74 @@ class _NewChatSheetState extends State<NewChatSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Container(
-                width: 40,
+                width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: colorScheme.outline,
+                  color: colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                child: Row(
+              // Cancel | New message — the iOS compose-sheet header.
+              SizedBox(
+                height: 52,
+                width: double.infinity,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
                     Text(
-                      'New chat',
+                      'New message',
                       style: AppTextStyle.textMd(
                         color: colorScheme.onSurface,
                         weight: FontWeight.w700,
                       ),
                     ),
-                    const Spacer(),
-                    IconButton(
-                      icon: Icon(
-                        Icons.close,
-                        color: colorScheme.onSurfaceVariant,
+                    Positioned(
+                      left: 4,
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(
+                          'Cancel',
+                          style: AppTextStyle.textSm(
+                            color: colorScheme.primary,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                      onPressed: () => Navigator.pop(context),
                     ),
                   ],
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: CustomTextField(
+                child: ChatSearchField(
                   controller: _search,
                   hintText: 'Search connections',
-                  borderColor: colorScheme.outline,
-                  fontSize: 14,
-                  textColor: colorScheme.onSurface,
-                  hintTextColor: colorScheme.onSurfaceVariant,
                   onChanged: controller.onSearchChanged,
-                  showClearButton: true,
-                  prefixIcon: Icon(
-                    Icons.search,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
                 ),
               ),
-              const SizedBox(height: 8),
+              Obx(() {
+                final count = controller.filteredConnections.length;
+                if (controller.isLoading.value || count == 0) {
+                  return const SizedBox(height: 8);
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      controller.searchQuery.value.isEmpty
+                          ? 'YOUR CONNECTIONS · $count'
+                          : '$count ${count == 1 ? 'RESULT' : 'RESULTS'}',
+                      style: AppTextStyle.textXs(
+                        color: colorScheme.onSurfaceVariant,
+                        weight: FontWeight.w700,
+                      ).copyWith(letterSpacing: 0.6),
+                    ),
+                  ),
+                );
+              }),
               Flexible(
                 child: Obx(() {
                   if (controller.isLoading.value) {
@@ -181,9 +200,12 @@ class _NewChatSheetState extends State<NewChatSheet> {
                     shrinkWrap: true,
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: EdgeInsets.fromLTRB(12, 4, 12, bottomInset),
+                    padding: EdgeInsets.fromLTRB(0, 0, 0, bottomInset),
                     itemCount: items.length,
-                    itemBuilder: (context, index) => _buildTile(items[index]),
+                    itemBuilder: (context, index) => _buildTile(
+                      items[index],
+                      showDivider: index < items.length - 1,
+                    ),
                   );
                 }),
               ),
@@ -194,7 +216,7 @@ class _NewChatSheetState extends State<NewChatSheet> {
     );
   }
 
-  Widget _buildTile(ConnectionModel connection) {
+  Widget _buildTile(ConnectionModel connection, {required bool showDivider}) {
     final colorScheme = context.colorScheme;
     final userId = connection.userId.isNotEmpty
         ? connection.userId
@@ -202,36 +224,78 @@ class _NewChatSheetState extends State<NewChatSheet> {
 
     return Obx(() {
       final starting = controller.startingUserId.value == userId;
-      return ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        leading: ChatAvatar(
-          name: connection.name,
-          avatarUrl: connection.avatar.isEmpty ? null : connection.avatar,
-          size: 44,
-        ),
-        title: Text(
-          connection.name,
-          style: AppTextStyle.textSm(
-            color: colorScheme.onSurface,
-            weight: FontWeight.w600,
+      return InkWell(
+        onTap: starting ? null : () => _openChat(connection),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 20),
+          child: Row(
+            children: [
+              ChatAvatar(
+                name: connection.name,
+                avatarUrl: connection.avatar.isEmpty ? null : connection.avatar,
+                size: 44,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 20, 12),
+                  decoration: BoxDecoration(
+                    border: showDivider
+                        ? Border(
+                            bottom: BorderSide(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.07,
+                              ),
+                              width: 0.8,
+                            ),
+                          )
+                        : null,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              connection.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyle.textMd(
+                                color: colorScheme.onSurface,
+                                weight: FontWeight.w700,
+                              ),
+                            ),
+                            if (connection.organization.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                connection.organization,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.textSm(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      starting
+                          ? const SkeletonBox(width: 20, height: 20, radius: 10)
+                          : Icon(
+                              Icons.chevron_right_rounded,
+                              color: colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.6,
+                              ),
+                            ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        subtitle: connection.organization.isEmpty
-            ? null
-            : Text(
-                connection.organization,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyle.textXs(color: colorScheme.onSurfaceVariant),
-              ),
-        trailing: starting
-            ? const SkeletonBox(width: 20, height: 20, radius: 10)
-            : Icon(
-                Icons.chat_bubble_outline,
-                size: 18,
-                color: colorScheme.primary,
-              ),
-        onTap: starting ? null : () => _openChat(connection),
       );
     });
   }

@@ -49,7 +49,9 @@ class ChatRepository {
 
   /// `DELETE /messages/:id` — unsend (delete for everyone).
   Future<void> unsendMessage(String messageId) async {
-    final res = await _network.deleteRequest(url: AppUrl.editMessage(messageId));
+    final res = await _network.deleteRequest(
+      url: AppUrl.editMessage(messageId),
+    );
     if (!res.isSuccess) {
       throw Exception(res.errorMessage ?? 'Failed to unsend message');
     }
@@ -127,4 +129,150 @@ class ChatRepository {
       throw Exception(res.errorMessage ?? 'Failed to delete conversation');
     }
   }
+
+  /// `POST /conversations/:id/messages` as multipart: attachments (field
+  /// `attachments`, up to 10) with optional text. [tempId] makes a retry
+  /// idempotent server-side, so re-sending after a lost response never
+  /// creates a second message or re-uploads to storage.
+  Future<Map<String, dynamic>> sendMessageWithAttachments(
+    String conversationId, {
+    required List<UploadPart> parts,
+    String? content,
+    String? replyTo,
+    String? tempId,
+    void Function(double progress)? onProgress,
+    Future<void>? abortTrigger,
+    Duration? responseTimeout,
+  }) async {
+    final res = await _network.uploadMultipart(
+      url: AppUrl.conversationMessages(conversationId),
+      parts: parts,
+      fields: {
+        if (content != null && content.trim().isNotEmpty) 'content': content,
+        if (replyTo != null && replyTo.isNotEmpty) 'replyTo': replyTo,
+        if (tempId != null && tempId.isNotEmpty) 'tempId': tempId,
+      },
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
+      responseTimeout: responseTimeout ?? const Duration(minutes: 3),
+    );
+    if (res.statusCode == NetworkCaller.uploadCancelledStatusCode) {
+      throw const UploadCancelledException();
+    }
+    if (!res.isSuccess || res.body == null) {
+      throw ChatRequestException(
+        res.errorMessage ?? 'Failed to send attachment',
+        statusCode: res.statusCode,
+        code: res.errorCode,
+      );
+    }
+    return res.body!;
+  }
+
+  /// `GET /blocks` — users I have blocked (paginated, `blocked` populated).
+  Future<Map<String, dynamic>> getBlockedUsers({
+    int page = 1,
+    int limit = 100,
+  }) async {
+    final res = await _network.getRequest(
+      url: AppUrl.blocks,
+      queryParams: {'page': '$page', 'limit': '$limit'},
+    );
+    if (!res.isSuccess || res.body == null) {
+      throw Exception(res.errorMessage ?? 'Failed to load blocked users');
+    }
+    return res.body!;
+  }
+
+  /// `POST /blocks/:userId`. 409 means already blocked, which is the outcome
+  /// the caller wanted, so it counts as success.
+  Future<void> blockUser(String userId) async {
+    final res = await _network.postRequest(
+      url: AppUrl.blockUser(userId),
+      body: const {},
+    );
+    if (!res.isSuccess && res.statusCode != 409) {
+      throw Exception(res.errorMessage ?? 'Failed to block user');
+    }
+  }
+
+  /// `DELETE /blocks/:userId`. 404 means not blocked: already the goal.
+  Future<void> unblockUser(String userId) async {
+    final res = await _network.deleteRequest(url: AppUrl.blockUser(userId));
+    if (!res.isSuccess && res.statusCode != 404) {
+      throw Exception(res.errorMessage ?? 'Failed to unblock user');
+    }
+  }
+
+  /// `POST /reports` — report a user or a message to moderators.
+  Future<void> submitReport({
+    String? reportedUser,
+    String? reportedMessage,
+    required String reason,
+    String? description,
+  }) async {
+    final res = await _network.postRequest(
+      url: AppUrl.reports,
+      body: {
+        'reportedUser': ?reportedUser,
+        'reportedMessage': ?reportedMessage,
+        'reason': reason,
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+      },
+    );
+    if (!res.isSuccess) {
+      throw Exception(res.errorMessage ?? 'Failed to submit report');
+    }
+  }
+}
+
+/// The user cancelled an attachment upload.
+class UploadCancelledException implements Exception {
+  const UploadCancelledException();
+  @override
+  String toString() => 'Upload cancelled';
+}
+
+/// A chat request the server answered with an error. [statusCode] tells a
+/// refusal (4xx: do not auto-retry) from a network failure (<= 0 or 5xx).
+class ChatRequestException implements Exception {
+  const ChatRequestException(
+    this.message, {
+    required this.statusCode,
+    this.code,
+  });
+  final String message;
+  final int statusCode;
+
+  /// Machine-readable code from the error envelope, when the server sends one.
+  final String? code;
+
+  /// The server refused the file's format (e.g. it doesn't take m4a yet).
+  /// Matches the planned `UNSUPPORTED_FILE_TYPE` code, a 415, or today's
+  /// upload filter answer: 400 "File type audio/mp4 is not allowed".
+  /// The whole file was sent but the server never answered.
+  bool get isNoAnswer => statusCode == NetworkCaller.uploadNoAnswerStatusCode;
+
+  bool get isUnsupportedFileType {
+    if (code == 'UNSUPPORTED_FILE_TYPE' || statusCode == 415) return true;
+    return statusCode == 400 &&
+        RegExp(
+          r'file type .* not allowed|unsupported (file|media)',
+          caseSensitive: false,
+        ).hasMatch(message);
+  }
+
+  /// A 4xx answer that will be the same next time (blocked, too large,
+  /// invalid). Not 401 (session being refreshed), 408 (timeout) or 429 (rate
+  /// limited): those pass, so the send retries.
+  bool get isRefusal =>
+      statusCode >= 400 &&
+      statusCode < 500 &&
+      statusCode != 401 &&
+      statusCode != 408 &&
+      statusCode != 429;
+
+  @override
+  String toString() => message;
 }

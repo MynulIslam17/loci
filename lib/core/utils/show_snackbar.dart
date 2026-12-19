@@ -18,6 +18,12 @@ class SnackbarService {
   static const Color _textPrimary = Color(0xFFF5F5F7);
   static const Color _textSecondary = Color(0xFFB0B0B5);
 
+  /// Tests run faster than [_debounceDuration] of wall-clock time, so one
+  /// test's snackbar would swallow the next test's.
+  @visibleForTesting
+  static void resetDebounce() =>
+      _lastShown = DateTime.fromMillisecondsSinceEpoch(0);
+
   static bool _canShow() {
     final now = DateTime.now();
     if (now.difference(_lastShown) < _debounceDuration) {
@@ -156,13 +162,39 @@ class SnackbarService {
     );
   }
 
-  static void success(String message, {String title = 'Success'}) {
+  /// [actionLabel] + [onAction] add one button (e.g. "Message" after a QR
+  /// connect); the bar then stays a little longer so it can be tapped.
+  static void success(
+    String message, {
+    String title = 'Success',
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    final hasAction = actionLabel != null && onAction != null;
     _show(
       title: title,
       message: message,
       accent: AppColors.primaryG500,
       icon: Icons.check_rounded,
       position: SnackPosition.TOP,
+      duration: Duration(seconds: hasAction ? 5 : 3),
+      mainButton: hasAction ? _actionButton(actionLabel, onAction) : null,
+    );
+  }
+
+  static TextButton _actionButton(String label, VoidCallback onAction) {
+    return TextButton(
+      onPressed: () {
+        if (Get.isSnackbarOpen) Get.closeCurrentSnackbar();
+        onAction();
+      },
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: AppColors.primaryG500,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 
@@ -223,13 +255,21 @@ class SnackbarService {
     );
   }
 
-  static void info(String message, {String title = 'Info'}) {
+  static void info(
+    String message, {
+    String title = 'Info',
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    final hasAction = actionLabel != null && onAction != null;
     _show(
       title: title,
       message: message,
       accent: const Color(0xFF5B9BD5),
       icon: Icons.info_outline_rounded,
       position: SnackPosition.TOP,
+      duration: Duration(seconds: hasAction ? 5 : 3),
+      mainButton: hasAction ? _actionButton(actionLabel, onAction) : null,
     );
   }
 

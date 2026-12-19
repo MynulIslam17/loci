@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:loci/features/chat/data/models/chat_message_model.dart';
 import 'package:loci/features/chat/data/models/conversation_model.dart';
@@ -47,6 +48,11 @@ class HiveStorageService {
     }
     throw Exception('HiveStorageService has not been initialized yet');
   }
+
+  /// Lets a test use an in-memory store as the app-wide instance.
+  @visibleForTesting
+  static void setInstanceForTest(HiveStorageService? service) =>
+      _instance = service;
 
   static bool get isInitialized =>
       _instance != null ||
@@ -312,6 +318,37 @@ class HiveStorageService {
     for (final id in _getKnownPendingConversationIds().toList()) {
       removePendingMessage(id, tempId);
     }
+    clearSendRejected(tempId);
+  }
+
+  static const String _rejectedSendsKey = 'rejected_sends';
+
+  /// Outbox rows the server refused (blocked, not connected, not a member).
+  /// They stay in the outbox so the thread still shows them as failed with
+  /// Retry, but automatic flushes skip them: resending can only fail again.
+  Set<String> getRejectedSendIds() {
+    try {
+      final raw = _chatBox.get(_rejectedSendsKey);
+      if (raw is List) return raw.map((e) => e.toString()).toSet();
+    } catch (_) {}
+    return <String>{};
+  }
+
+  void markSendRejected(String tempId) {
+    if (tempId.isEmpty) return;
+    try {
+      final ids = getRejectedSendIds()..add(tempId);
+      _chatBox.put(_rejectedSendsKey, ids.toList());
+    } catch (_) {}
+  }
+
+  /// Called when the user taps Retry, or the row leaves the outbox.
+  void clearSendRejected(String tempId) {
+    if (tempId.isEmpty) return;
+    try {
+      final ids = getRejectedSendIds();
+      if (ids.remove(tempId)) _chatBox.put(_rejectedSendsKey, ids.toList());
+    } catch (_) {}
   }
 
   // ═════════════════════════════════════════════════════════════════════════════

@@ -693,6 +693,173 @@ class NetworkCaller {
     }
   }
 
+  // ===========================================================
+  // MULTIPART UPLOAD WITH PROGRESS + CANCEL (chat attachments)
+  // ===========================================================
+  /// Uploads pre-built [parts] as `multipart/form-data`.
+  ///
+  /// Unlike [multipartRequest], the caller decides each part's filename and
+  /// content type: the server sorts attachments by MIME type, so a voice note
+  /// must arrive as `audio/wav`, not as the `octet-stream` the generic helper
+  /// falls back to. [onProgress] reports 0..1 as bytes leave the device, and
+  /// completing [abortTrigger] cancels the request mid-flight.
+  Future<NetworkResponse> uploadMultipart({
+    required String url,
+    required List<UploadPart> parts,
+    Map<String, String>? fields,
+    String method = 'POST',
+    void Function(double progress)? onProgress,
+    Future<void>? abortTrigger,
+    Duration stallTimeout = const Duration(seconds: 60),
+    Duration responseTimeout = const Duration(minutes: 3),
+    bool isRetry = false,
+  }) async {
+    final offline = _offlineResponse();
+    if (offline != null) return offline;
+    final token = accessToken();
+
+    // No overall deadline: a large video on a slow uplink can take many
+    // minutes and is still healthy. The request is abandoned only when no
+    // bytes move for [stallTimeout], or when the server takes longer than
+    // [responseTimeout] to answer after the last byte (it stores the file
+    // in S3 before replying).
+    final abort = Completer<void>();
+    var cancelledByCaller = false;
+    var stalled = false;
+    // True once the last byte has left: a timeout from then on means the
+    // server never answered, not that the network stopped moving.
+    var awaitingResponse = false;
+    var noAnswer = false;
+    Timer? watchdog;
+    void arm(Duration after) {
+      watchdog?.cancel();
+      watchdog = Timer(after, () {
+        stalled = true;
+        noAnswer = awaitingResponse;
+        if (!abort.isCompleted) abort.complete();
+      });
+    }
+
+    unawaited(
+      abortTrigger?.then((_) {
+        cancelledByCaller = true;
+        if (!abort.isCompleted) abort.complete();
+      }),
+    );
+
+    try {
+      final request = _ProgressMultipartRequest(
+        method.toUpperCase(),
+        Uri.parse(url),
+        abortTrigger: abort.future,
+        onBytes: (sent, total) {
+          awaitingResponse = sent >= total;
+          arm(awaitingResponse ? responseTimeout : stallTimeout);
+          onProgress?.call(total > 0 ? sent / total : 0);
+        },
+      );
+      if (token.isNotEmpty) {
+        request.headers['Authorization'] = 'Bearer $token';
+      }
+      if (fields != null) request.fields.addAll(fields);
+      for (final part in parts) {
+        // Streamed from disk: a 50 MB video is never held in memory whole,
+        // and progress follows the bytes as the socket takes them.
+        request.files.add(
+          http.MultipartFile(
+            part.field,
+            part.file.openRead(),
+            part.length,
+            filename: part.filename,
+            contentType: MediaType.parse(part.mimeType),
+          ),
+        );
+      }
+      _logger.i(
+        'UPLOAD $url · ${parts.length} part(s) · '
+        '${parts.fold<int>(0, (s, p) => s + p.length)} bytes',
+      );
+
+      arm(stallTimeout);
+      final streamed = await request.send();
+      final responseBody = await streamed.stream.bytesToString();
+      watchdog?.cancel();
+      final decoded = _tryDecodeBody(responseBody);
+
+      if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
+        return NetworkResponse(
+          isSuccess: true,
+          statusCode: streamed.statusCode,
+          body: decoded,
+        );
+      }
+
+      if (streamed.statusCode == 401 && token.isNotEmpty && !isRetry) {
+        if (await _handle401(sentToken: token)) {
+          return await uploadMultipart(
+            url: url,
+            parts: parts,
+            fields: fields,
+            method: method,
+            onProgress: onProgress,
+            abortTrigger: abortTrigger,
+            stallTimeout: stallTimeout,
+            responseTimeout: responseTimeout,
+            isRetry: true,
+          );
+        }
+      } else {
+        _handleAuthErrors(streamed.statusCode, hadToken: token.isNotEmpty);
+      }
+
+      return NetworkResponse(
+        isSuccess: false,
+        statusCode: streamed.statusCode,
+        errorMessage: streamed.statusCode == 413
+            ? 'That file is too large to send.'
+            : _resolveErrorMessage(streamed.statusCode, decoded),
+        errorCode: _reportErrorCode(streamed.statusCode, decoded),
+        body: decoded,
+      );
+    } on http.RequestAbortedException {
+      if (stalled && !cancelledByCaller) {
+        _logger.w(
+          noAnswer
+              ? 'UPLOAD sent, no answer in ${responseTimeout.inSeconds}s: $url'
+              : 'UPLOAD stalled, abandoned: $url',
+        );
+        return NetworkResponse(
+          isSuccess: false,
+          statusCode: noAnswer ? uploadNoAnswerStatusCode : -1,
+          errorMessage:
+              'The upload stopped. Check your connection and try again.',
+        );
+      }
+      return NetworkResponse(
+        isSuccess: false,
+        statusCode: uploadCancelledStatusCode,
+        errorMessage: 'Upload cancelled',
+      );
+    } catch (e) {
+      _logger.e('UPLOAD request failed: $e');
+      return NetworkResponse(
+        isSuccess: false,
+        statusCode: -1,
+        errorMessage: _networkExceptionMessage(e),
+      );
+    } finally {
+      watchdog?.cancel();
+    }
+  }
+
+  /// Status code of an [uploadMultipart] the caller aborted.
+  static const int uploadCancelledStatusCode = -2;
+
+  /// Every byte was sent but the server didn't answer within the response
+  /// timeout. Retryable like any network failure; callers may also read it as
+  /// "the server chokes on this file" (see the m4a voice fallback).
+  static const int uploadNoAnswerStatusCode = -3;
+
   /// Builds a multipart part from bytes so iOS TestFlight can still upload
   /// after the original picker path is no longer readable.
   /// Images are sent as JPEG/PNG; PDFs and docs keep their real type.
@@ -853,5 +1020,70 @@ URL         : $url
 STATUS CODE : ${response.statusCode}
 BODY        : ${response.body}
 ====================================================''');
+  }
+}
+
+/// One file of a [NetworkCaller.uploadMultipart] request.
+class UploadPart {
+  const UploadPart({
+    required this.field,
+    required this.file,
+    required this.length,
+    required this.filename,
+    required this.mimeType,
+  });
+
+  final String field;
+
+  /// Read lazily, in chunks, while the request is sent.
+  final File file;
+  final int length;
+  final String filename;
+  final String mimeType;
+}
+
+/// A multipart request that reports upload progress and can be aborted.
+///
+/// Progress is counted as the encoded body is pulled by the HTTP client, which
+/// tracks bytes handed to the socket closely enough for a progress ring.
+class _ProgressMultipartRequest extends http.MultipartRequest
+    with http.Abortable {
+  _ProgressMultipartRequest(
+    super.method,
+    super.url, {
+    this.onBytes,
+    this.abortTrigger,
+  });
+
+  /// Called with (bytes sent, total) as the body is consumed, at most once
+  /// per whole percent so a large video doesn't fire thousands of rebuilds.
+  final void Function(int sent, int total)? onBytes;
+
+  @override
+  final Future<void>? abortTrigger;
+
+  @override
+  http.ByteStream finalize() {
+    final stream = super.finalize();
+    final callback = onBytes;
+    if (callback == null) return stream;
+    final total = contentLength;
+    var sent = 0;
+    var lastPercent = -1;
+    return http.ByteStream(
+      stream.transform(
+        StreamTransformer<List<int>, List<int>>.fromHandlers(
+          handleData: (chunk, sink) {
+            sent += chunk.length;
+            final percent = total > 0 ? (sent * 100 ~/ total) : 0;
+            if (percent != lastPercent || sent >= total) {
+              lastPercent = percent;
+              callback(sent, total);
+            }
+            sink.add(chunk);
+          },
+        ),
+      ),
+    );
   }
 }

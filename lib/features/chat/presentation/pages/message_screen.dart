@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,11 +12,23 @@ import 'package:loci/core/theme/theme_extention.dart';
 import 'package:loci/core/utils/show_snackbar.dart';
 import 'package:loci/features/chat/data/models/chat_message_model.dart';
 import 'package:loci/features/chat/data/models/chat_user_model.dart';
+import 'package:loci/core/utils/app_error_messages.dart';
+import 'package:loci/features/chat/domain/services/chat_audio_service.dart';
+import 'package:loci/features/chat/domain/services/chat_media_service.dart';
 import 'package:loci/features/chat/domain/services/chat_service.dart';
+import 'package:loci/features/chat/presentation/controllers/blocked_users_controller.dart';
+import 'package:loci/features/chat/domain/services/chat_attachment_uploader.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
+import 'package:loci/features/chat/presentation/widgets/attachments/chat_attachment_picker.dart';
+import 'package:loci/features/chat/presentation/widgets/attachments/chat_attachment_views.dart';
+import 'package:loci/features/chat/presentation/widgets/attachments/chat_media_viewer.dart';
+import 'package:loci/features/chat/presentation/widgets/attachments/chat_voice_recorder.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_avatar.dart';
 import 'package:loci/features/chat/presentation/widgets/chat_message_shimmer.dart';
+import 'package:loci/features/chat/presentation/widgets/chat_report_sheet.dart';
+import 'package:loci/features/profile/presentation/user_profile_navigation.dart';
+import 'package:loci/shared/widgets/confirm_dialog.dart';
 import 'package:loci/shared/widgets/adaptive_refresh.dart';
 
 /// Colors shared by the bubbles, the typing indicator and the composer.
@@ -71,6 +84,12 @@ class _MessageScreenState extends State<MessageScreen> {
 
   late final ChatUserModel _other;
 
+  final ChatMediaService _media = ChatMediaService();
+  late final VoiceRecordController _voice = VoiceRecordController(
+    onRecorded: _sendVoiceNote,
+  );
+  final BlockedUsersController _blocks = BlockedUsersController.to;
+
   /// Registered app-wide; provides live presence for the header status.
   ChatListController? get _listCtrl => Get.isRegistered<ChatListController>()
       ? Get.find<ChatListController>()
@@ -99,6 +118,7 @@ class _MessageScreenState extends State<MessageScreen> {
     _lastCount = controller.messages.length;
     _msgSub = controller.messages.listen(_onMessagesChanged);
     _scroll.addListener(_onScroll);
+    unawaited(_blocks.ensureLoaded());
   }
 
   /// In the reversed list, offset 0 is the newest message and
@@ -121,6 +141,8 @@ class _MessageScreenState extends State<MessageScreen> {
     _scroll.dispose();
     _awayFromBottom.dispose();
     _unseen.dispose();
+    _voice.dispose();
+    unawaited(ChatAudioPlayback.instance.stop());
     Get.delete<ChatController>();
     super.dispose();
   }
@@ -173,6 +195,142 @@ class _MessageScreenState extends State<MessageScreen> {
   void _copy(ChatMessageModel msg) {
     Clipboard.setData(ClipboardData(text: msg.content ?? ''));
     SnackbarService.success('Message copied', title: 'Copied');
+  }
+
+  // ── Attachments ───────────────────────────────────────────────────────────
+
+  Future<void> _pickAttachments() async {
+    // Whatever is typed becomes the caption, then leaves the box.
+    final selection = await pickChatAttachments(
+      context,
+      media: _media,
+      initialCaption: _input.text.trim(),
+    );
+    if (selection == null || !mounted) return;
+    controller.sendAttachments(selection.items, caption: selection.caption);
+    _input.clear();
+    controller.onInputChanged('');
+    _scrollToBottom();
+  }
+
+  Future<void> _sendVoiceNote(File file, Duration duration) async {
+    try {
+      final staged = await _media.stageVoiceNote(file, duration.inMilliseconds);
+      unawaited(file.delete().catchError((_) => file));
+      if (!mounted) return;
+      controller.sendAttachments([staged]);
+      _scrollToBottom();
+    } on ChatMediaException catch (e) {
+      SnackbarService.error(e.message);
+    }
+  }
+
+  /// Share sheet for a message's files (Save Image / Save to Files / apps).
+  Future<void> _shareAttachments(ChatMessageModel msg) async {
+    try {
+      final files = <(File, String)>[];
+      for (final a in msg.attachments) {
+        files.add((await ChatMediaService.localFileFor(a), a.displayName));
+      }
+      await shareChatFiles(files);
+    } catch (e) {
+      SnackbarService.error(e.toString());
+    }
+  }
+
+  // ── Safety: block, report, delete ─────────────────────────────────────────
+
+  String get _otherFirstName {
+    final n = _other.name.trim();
+    return n.isEmpty ? 'this user' : n.split(RegExp(r'\s+')).first;
+  }
+
+  void _openProfile() => UserProfileNavigation.open(
+    userId: _other.id,
+    name: _other.name,
+    avatar: _other.avatar ?? '',
+    fromChat: true,
+  );
+
+  Future<void> _toggleBlock() async {
+    if (_blocks.isBlocked(_other.id)) {
+      await _blocks.unblock(_other.id);
+      return;
+    }
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Block $_otherFirstName?',
+      message:
+          "They won't be able to message you, and you won't be able to "
+          'message them. They are not told that you blocked them.',
+      confirmText: 'Block',
+      icon: Icons.block_rounded,
+      isDestructive: true,
+    );
+    if (ok) await _blocks.block(_other);
+  }
+
+  Future<void> _reportUser() async {
+    final alsoBlock = await showChatReportSheet(
+      context,
+      title: 'Report $_otherFirstName',
+      subtitle:
+          "Your report is confidential. We'll review this account and the "
+          'messages it sent you.',
+      offerBlockName: _blocks.isBlocked(_other.id) ? null : _otherFirstName,
+      onSubmit: (reason, details) => Get.find<ChatService>().reportUser(
+        _other.id,
+        reason: reason,
+        description: details,
+      ),
+    );
+    if (alsoBlock == true) await _blocks.block(_other);
+  }
+
+  Future<void> _reportMessage(ChatMessageModel msg) async {
+    final alsoBlock = await showChatReportSheet(
+      context,
+      title: 'Report message',
+      subtitle:
+          "Your report is confidential. $_otherFirstName won't know you "
+          'reported this message.',
+      offerBlockName: _blocks.isBlocked(_other.id) ? null : _otherFirstName,
+      onSubmit: (reason, details) => Get.find<ChatService>().reportMessage(
+        msg.id,
+        authorId: msg.sender.id,
+        reason: reason,
+        description: details,
+      ),
+    );
+    if (alsoBlock == true) await _blocks.block(_other);
+  }
+
+  Future<void> _deleteChat() async {
+    final id = controller.conversationId;
+    if (id == null) return;
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete this chat?',
+      message:
+          'The conversation and its history are removed for you only. '
+          '${_other.name.isEmpty ? 'They' : _other.name} still has their copy. '
+          'A new message starts the chat again.',
+      confirmText: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      isDestructive: true,
+    );
+    if (!ok || !mounted) return;
+    if (Get.isRegistered<ChatListController>()) {
+      unawaited(Get.find<ChatListController>().deleteConversation(id));
+      Get.back();
+      return;
+    }
+    try {
+      await Get.find<ChatService>().deleteConversation(id);
+      Get.back();
+    } catch (e) {
+      SnackbarService.error(AppErrorMessages.sanitize(e));
+    }
   }
 
   void _scrollToBottom() {
@@ -247,14 +405,25 @@ class _MessageScreenState extends State<MessageScreen> {
               ),
             ),
           ),
-          _Composer(
-            controller: controller,
-            input: _input,
-            focusNode: _inputFocus,
-            otherName: _other.name,
-            onSend: _send,
-            onCancelEdit: _cancelEdit,
-          ),
+          Obx(() {
+            if (_blocks.isBlocked(_other.id)) {
+              return _BlockedComposer(
+                name: _other.name,
+                busy: _blocks.busy.contains(_other.id),
+                onUnblock: () => _blocks.unblock(_other.id),
+              );
+            }
+            return _Composer(
+              controller: controller,
+              input: _input,
+              focusNode: _inputFocus,
+              otherName: _other.name,
+              voice: _voice,
+              onSend: _send,
+              onCancelEdit: _cancelEdit,
+              onAttach: _pickAttachments,
+            );
+          }),
         ],
       ),
     );
@@ -277,27 +446,35 @@ class _MessageScreenState extends State<MessageScreen> {
         onPressed: () => Get.back(),
       ),
       bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(1),
+        preferredSize: const Size.fromHeight(0.6),
         child: Divider(
-          height: 1,
-          thickness: 1,
-          color: colorScheme.outline.withValues(alpha: 0.4),
+          height: 0.6,
+          thickness: 0.6,
+          color: colorScheme.onSurface.withValues(alpha: 0.08),
         ),
       ),
+      // Only the picture and the name open the profile, not the status line
+      // or the empty space beside them.
       title: Row(
         children: [
-          if (_listCtrl case final list?)
-            Obx(
-              () => ChatAvatar(
-                name: _other.name,
-                avatarUrl: _other.avatar,
-                size: 40,
-                showOnlineDot: list.isUserActive(_other),
-              ),
-            )
-          else
-            ChatAvatar(name: _other.name, avatarUrl: _other.avatar, size: 40),
-          const SizedBox(width: 12),
+          GestureDetector(
+            onTap: _openProfile,
+            child: _listCtrl != null
+                ? Obx(
+                    () => ChatAvatar(
+                      name: _other.name,
+                      avatarUrl: _other.avatar,
+                      size: 38,
+                      showOnlineDot: _listCtrl!.isUserActive(_other),
+                    ),
+                  )
+                : ChatAvatar(
+                    name: _other.name,
+                    avatarUrl: _other.avatar,
+                    size: 38,
+                  ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Obx(() {
               final typing = controller.otherIsTyping.value;
@@ -311,13 +488,16 @@ class _MessageScreenState extends State<MessageScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _other.name.isEmpty ? 'Chat' : _other.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.textMd(
-                      color: colorScheme.onSurface,
-                      weight: FontWeight.w700,
+                  GestureDetector(
+                    onTap: _openProfile,
+                    child: Text(
+                      _other.name.isEmpty ? 'Chat' : _other.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.textMd(
+                        color: colorScheme.onSurface,
+                        weight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   AnimatedSwitcher(
@@ -342,7 +522,69 @@ class _MessageScreenState extends State<MessageScreen> {
               );
             }),
           ),
+        ],
+      ),
+      actions: [
+        Obx(() {
+          final blocked = _blocks.isBlocked(_other.id);
+          return PopupMenuButton<String>(
+            tooltip: 'More options',
+            icon: Icon(Icons.more_vert_rounded, color: colorScheme.onSurface),
+            position: PopupMenuPosition.under,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            onSelected: (v) => switch (v) {
+              'block' => _toggleBlock(),
+              'report' => _reportUser(),
+              'delete' => _deleteChat(),
+              _ => null,
+            },
+            itemBuilder: (context) => [
+              _menuItem(
+                'block',
+                blocked ? Icons.lock_open_rounded : Icons.block_rounded,
+                blocked ? 'Unblock $_otherFirstName' : 'Block $_otherFirstName',
+              ),
+              _menuItem(
+                'report',
+                Icons.flag_outlined,
+                'Report $_otherFirstName',
+                destructive: true,
+              ),
+              if (controller.conversationId != null)
+                _menuItem(
+                  'delete',
+                  Icons.delete_outline_rounded,
+                  'Delete chat',
+                  destructive: true,
+                ),
+            ],
+          );
+        }),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  PopupMenuItem<String> _menuItem(
+    String value,
+    IconData icon,
+    String label, {
+    bool destructive = false,
+  }) {
+    final scheme = context.colorScheme;
+    final color = destructive ? scheme.error : scheme.onSurface;
+    return PopupMenuItem(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: color),
           const SizedBox(width: 12),
+          Text(
+            label,
+            style: AppTextStyle.textSm(color: color, weight: FontWeight.w600),
+          ),
         ],
       ),
     );
@@ -412,6 +654,10 @@ class _MessageScreenState extends State<MessageScreen> {
       }
 
       final entries = _buildEntries(ctrl.messages);
+      // Rows are built lazily, outside this Obx: read the waiting set here
+      // so a change to it rebuilds them.
+      final waiting = ctrl.waitingUploads.toSet();
+      _waitingSnapshot = waiting;
       final showTopLoader = ctrl.isLoadingMore.value;
       // Reverse list: index 0 is the bottom, where the typing bubble sits.
       final showTyping = ctrl.otherIsTyping.value;
@@ -452,6 +698,8 @@ class _MessageScreenState extends State<MessageScreen> {
     });
   }
 
+  Set<String> _waitingSnapshot = const {};
+
   Widget _buildMessage(ChatController ctrl, _MessageEntry e) {
     final msg = e.message;
     final isMe = ctrl.isMine(msg);
@@ -477,11 +725,14 @@ class _MessageScreenState extends State<MessageScreen> {
         isMe: isMe,
         isFirstInGroup: e.isFirst,
         isLastInGroup: e.isLast,
+        waiting: _waitingSnapshot.contains(msg.id),
         otherAvatar: _other.avatar,
         otherName: _other.name,
         myReaction: msg.myReaction(ctrl.myId),
         replyText: reply == null ? null : ctrl.replyPreviewText(reply),
         replyAuthor: replyAuthor,
+        uploadStatus: ctrl.uploadStatus,
+        onCancelUpload: () => ctrl.cancelUpload(msg),
         onLongPress: () => _showMessageActions(msg),
         onRetry: () => ctrl.retryMessage(msg),
         onDoubleTap: actionable ? () => ctrl.toggleReaction(msg, '❤️') : null,
@@ -655,7 +906,15 @@ class _MessageScreenState extends State<MessageScreen> {
                   ),
                 if (!deleted && hasText)
                   action(Icons.copy_rounded, 'Copy', onTap: () => _copy(msg)),
-                if (isMe && !deleted && !failed && msg.canEdit)
+                if (!deleted && !failed && msg.hasAttachments)
+                  action(
+                    Platform.isIOS
+                        ? Icons.ios_share_rounded
+                        : Icons.share_rounded,
+                    'Share or save',
+                    onTap: () => _shareAttachments(msg),
+                  ),
+                if (isMe && !deleted && !failed && hasText && msg.canEdit)
                   action(
                     Icons.edit_outlined,
                     'Edit',
@@ -671,11 +930,27 @@ class _MessageScreenState extends State<MessageScreen> {
                     color: colorScheme.error,
                     onTap: () => controller.unsendMessage(msg),
                   ),
-                action(
-                  Icons.delete_outline_rounded,
-                  'Delete for me',
-                  onTap: () => controller.deleteForMe(msg),
-                ),
+                if (failed || msg.id.startsWith('temp_'))
+                  action(
+                    Icons.delete_outline_rounded,
+                    'Delete',
+                    subtitle: 'This message was never sent',
+                    color: colorScheme.error,
+                    onTap: () => controller.discardFailed(msg),
+                  )
+                else
+                  action(
+                    Icons.delete_outline_rounded,
+                    'Delete for me',
+                    onTap: () => controller.deleteForMe(msg),
+                  ),
+                if (!isMe && !deleted)
+                  action(
+                    Icons.flag_outlined,
+                    'Report message',
+                    color: colorScheme.error,
+                    onTap: () => _reportMessage(msg),
+                  ),
                 const SizedBox(height: 4),
               ],
             ),
@@ -820,28 +1095,40 @@ class _Composer extends StatelessWidget {
     required this.input,
     required this.focusNode,
     required this.otherName,
+    required this.voice,
     required this.onSend,
     required this.onCancelEdit,
+    required this.onAttach,
   });
 
   final ChatController controller;
   final TextEditingController input;
   final FocusNode focusNode;
   final String otherName;
+  final VoiceRecordController voice;
   final VoidCallback onSend;
   final VoidCallback onCancelEdit;
+  final VoidCallback onAttach;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    return Material(
-      color: colorScheme.surface,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: colorScheme.onSurface.withValues(alpha: 0.08),
+            width: 0.8,
+          ),
+        ),
+      ),
       child: SafeArea(
         top: false,
         // With the keyboard open the bottom inset is 0; keep a small gap.
         minimum: const EdgeInsets.only(bottom: 8),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          padding: const EdgeInsets.fromLTRB(10, 8, 12, 0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -851,65 +1138,151 @@ class _Composer extends StatelessWidget {
                 alignment: Alignment.bottomCenter,
                 child: _banner(colorScheme),
               ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 46),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: colorScheme.outline.withValues(alpha: 0.5),
-                        ),
+              ListenableBuilder(
+                listenable: voice,
+                builder: (context, _) {
+                  final recording = voice.isRecording;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Obx(() {
+                        final hide =
+                            recording ||
+                            controller.editingMessage.value != null;
+                        return AnimatedSize(
+                          duration: const Duration(milliseconds: 160),
+                          child: hide
+                              ? const SizedBox(width: 4)
+                              : Padding(
+                                  padding: const EdgeInsets.only(
+                                    right: 8,
+                                    bottom: 3,
+                                  ),
+                                  child: Material(
+                                    color: colorScheme.primary.withValues(
+                                      alpha: 0.1,
+                                    ),
+                                    shape: const CircleBorder(),
+                                    child: InkWell(
+                                      customBorder: const CircleBorder(),
+                                      onTap: onAttach,
+                                      child: Tooltip(
+                                        message: 'Attach photo, video or file',
+                                        child: SizedBox(
+                                          width: 40,
+                                          height: 40,
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            color: colorScheme.primary,
+                                            size: 26,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                        );
+                      }),
+                      Expanded(
+                        child: recording
+                            ? VoiceRecordingPanel(controller: voice)
+                            : _textField(colorScheme),
                       ),
-                      child: TextField(
-                        controller: input,
-                        focusNode: focusNode,
-                        minLines: 1,
-                        maxLines: 5,
-                        textCapitalization: TextCapitalization.sentences,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        onChanged: (value) {
-                          // Editing an old message isn't "typing" to them.
-                          if (controller.editingMessage.value == null) {
-                            controller.onInputChanged(value);
-                          }
-                        },
-                        style: AppTextStyle.textSm(
-                          color: colorScheme.onSurface,
-                        ).copyWith(height: 1.35),
-                        cursorColor: colorScheme.primary,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: 'Message',
-                          hintStyle: AppTextStyle.textSm(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.fromLTRB(
-                            18,
-                            13,
-                            18,
-                            13,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _sendButton(colorScheme),
-                ],
+                      const SizedBox(width: 8),
+                      _actionButton(colorScheme),
+                    ],
+                  );
+                },
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _textField(ColorScheme colorScheme) {
+    return Builder(
+      builder: (context) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          decoration: BoxDecoration(
+            color: dark
+                ? colorScheme.surfaceContainerHigh
+                : const Color(0xFFF1F3F5),
+            borderRadius: BorderRadius.circular(23),
+          ),
+          child: TextField(
+            controller: input,
+            focusNode: focusNode,
+            minLines: 1,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            onChanged: (value) {
+              // Editing an old message isn't "typing" to them.
+              if (controller.editingMessage.value == null) {
+                controller.onInputChanged(value);
+              }
+            },
+            style: AppTextStyle.textSm(
+              color: colorScheme.onSurface,
+            ).copyWith(height: 1.35),
+            cursorColor: colorScheme.primary,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Message',
+              hintStyle: AppTextStyle.textSm(
+                color: colorScheme.onSurfaceVariant,
+              ),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.fromLTRB(18, 13, 18, 13),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Mic while the box is empty (hold to record), send once there's text,
+  /// check while editing.
+  Widget _actionButton(ColorScheme colorScheme) {
+    return Obx(() {
+      final editing = controller.editingMessage.value;
+      return ValueListenableBuilder<TextEditingValue>(
+        valueListenable: input,
+        builder: (context, value, _) {
+          final hasText = value.text.trim().isNotEmpty;
+          final showMic = editing == null && (!hasText || voice.isRecording);
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            // Starts at 70%, not 0: a tap in the first frames must land on
+            // the new button, not fall through to the outgoing mic.
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              alwaysIncludeSemantics: true,
+              child: ScaleTransition(
+                scale: Tween(begin: 0.7, end: 1.0).animate(a),
+                child: child,
+              ),
+            ),
+            child: showMic
+                ? VoiceRecordButton(
+                    key: const ValueKey('mic'),
+                    controller: voice,
+                  )
+                : KeyedSubtree(
+                    key: const ValueKey('send'),
+                    child: _sendButton(colorScheme),
+                  ),
+          );
+        },
+      );
+    });
   }
 
   /// "Replying to …" or "Edit message" strip above the field.
@@ -961,7 +1334,11 @@ class _Composer extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    target.content ?? '',
+                    target.hasText
+                        ? target.content!
+                        : ChatController.describeAttachments(
+                            target.attachments,
+                          ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTextStyle.textXs(
@@ -1047,6 +1424,75 @@ class _Composer extends StatelessWidget {
   }
 }
 
+/// Shown instead of the composer while I have blocked the other person.
+class _BlockedComposer extends StatelessWidget {
+  const _BlockedComposer({
+    required this.name,
+    required this.busy,
+    required this.onUnblock,
+  });
+
+  final String name;
+  final bool busy;
+  final VoidCallback onUnblock;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 8),
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'You blocked ${name.isEmpty ? 'this user' : name}',
+                textAlign: TextAlign.center,
+                style: AppTextStyle.textSm(
+                  color: scheme.onSurface,
+                  weight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                "You can't message each other in this chat.",
+                textAlign: TextAlign.center,
+                style: AppTextStyle.textXs(color: scheme.onSurfaceVariant),
+              ),
+              TextButton(
+                onPressed: busy ? null : onUnblock,
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        'Unblock',
+                        style: AppTextStyle.textSm(
+                          color: scheme.primary,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ── Bubbles ─────────────────────────────────────────────────────────────────
 
 /// Drag a message to the right to reply, like WhatsApp and Messenger.
@@ -1074,20 +1520,23 @@ class _SwipeToReplyState extends State<_SwipeToReply>
   late final AnimationController _back = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 180),
-  )..addListener(() => setState(() => _dx = _back.value));
-  double _dx = 0;
+  )..addListener(() => _dx.value = _back.value);
+
+  /// Drag offset; only the translated bubble and the reply icon follow it.
+  final RxDouble _dx = 0.0.obs;
   bool _armed = false;
 
   @override
   void dispose() {
     _back.dispose();
+    _dx.close();
     super.dispose();
   }
 
   void _update(DragUpdateDetails d) {
     _back.stop();
-    setState(() => _dx = (_dx + d.delta.dx).clamp(0.0, _max));
-    final armed = _dx >= _trigger;
+    _dx.value = (_dx.value + d.delta.dx).clamp(0.0, _max);
+    final armed = _dx.value >= _trigger;
     if (armed && !_armed) HapticFeedback.lightImpact();
     _armed = armed;
   }
@@ -1095,45 +1544,50 @@ class _SwipeToReplyState extends State<_SwipeToReply>
   void _end([DragEndDetails? _]) {
     if (_armed) widget.onReply();
     _armed = false;
-    _back.value = _dx;
+    _back.value = _dx.value;
     _back.animateTo(0, curve: Curves.easeOut);
   }
 
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return widget.child;
-    final progress = (_dx / _trigger).clamp(0.0, 1.0);
     return GestureDetector(
       onHorizontalDragUpdate: _update,
       onHorizontalDragEnd: _end,
       onHorizontalDragCancel: _end,
-      child: Stack(
-        alignment: Alignment.centerLeft,
-        children: [
-          Positioned(
-            left: 4,
-            child: Opacity(
-              opacity: progress,
-              child: Transform.scale(
-                scale: 0.6 + 0.4 * progress,
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: context.colorScheme.surfaceContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.reply_rounded,
-                    size: 18,
-                    color: context.colorScheme.primary,
-                  ),
+      child: Obx(() => _swipeStack(context)),
+    );
+  }
+
+  Widget _swipeStack(BuildContext context) {
+    final dx = _dx.value;
+    final progress = (dx / _trigger).clamp(0.0, 1.0);
+    return Stack(
+      alignment: Alignment.centerLeft,
+      children: [
+        Positioned(
+          left: 4,
+          child: Opacity(
+            opacity: progress,
+            child: Transform.scale(
+              scale: 0.6 + 0.4 * progress,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: context.colorScheme.surfaceContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.reply_rounded,
+                  size: 18,
+                  color: context.colorScheme.primary,
                 ),
               ),
             ),
           ),
-          Transform.translate(offset: Offset(_dx, 0), child: widget.child),
-        ],
-      ),
+        ),
+        Transform.translate(offset: Offset(dx, 0), child: widget.child),
+      ],
     );
   }
 }
@@ -1143,11 +1597,16 @@ class _MessageBubble extends StatelessWidget {
   final bool isMe;
   final bool isFirstInGroup;
   final bool isLastInGroup;
+
+  /// Not sent yet, but it will retry by itself (network trouble).
+  final bool waiting;
   final String? otherAvatar;
   final String otherName;
   final String? myReaction;
   final String? replyText;
   final String? replyAuthor;
+  final RxMap<String, UploadStatus> uploadStatus;
+  final VoidCallback onCancelUpload;
   final VoidCallback onLongPress;
   final VoidCallback? onRetry;
   final VoidCallback? onDoubleTap;
@@ -1158,11 +1617,14 @@ class _MessageBubble extends StatelessWidget {
     required this.isMe,
     required this.isFirstInGroup,
     required this.isLastInGroup,
+    this.waiting = false,
     required this.otherAvatar,
     required this.otherName,
     required this.myReaction,
     required this.replyText,
     required this.replyAuthor,
+    required this.uploadStatus,
+    required this.onCancelUpload,
     required this.onLongPress,
     this.onRetry,
     required this.onDoubleTap,
@@ -1178,7 +1640,9 @@ class _MessageBubble extends StatelessWidget {
     final colors = _ChatColors.of(context);
     final colorScheme = context.colorScheme;
     final deleted = message.isDeleted;
-    final failed = message.status == 'failed';
+    final failed = message.status == 'failed' && !waiting;
+    // While it waits to retry, it reads like a send in progress (clock).
+    final shown = waiting ? message.copyWith(status: 'sending') : message;
     final hasReactions = !deleted && message.reactions.isNotEmpty;
     final maxWidth = MediaQuery.sizeOf(context).width * 0.76;
 
@@ -1203,9 +1667,61 @@ class _MessageBubble extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.75)
         : colors.muted;
 
+    final hasAttachments = !deleted && message.hasAttachments;
+    // Photos/videos with nothing else: a borderless media bubble, the time
+    // laid over the picture, like every messenger.
+    final mediaOnly =
+        hasAttachments &&
+        !message.hasText &&
+        message.replyTo == null &&
+        message.attachments.every((a) => a.isImage || a.isVideo);
+    final mediaWidth = math.min(maxWidth - 8, 264.0);
+
+    Widget attachmentsView() => Obx(
+      () => ChatAttachmentsView(
+        message: message,
+        isMe: isMe,
+        foreground: onBubble,
+        maxWidth: mediaWidth,
+        upload: uploadStatus[message.id],
+        onCancelUpload: onCancelUpload,
+        senderName: otherName,
+      ),
+    );
+
+    if (mediaOnly) {
+      final media = Stack(
+        children: [
+          ClipRRect(borderRadius: radius, child: attachmentsView()),
+          if (message.status != 'sending')
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: _Meta(message: shown, isMe: isMe, color: Colors.white),
+              ),
+            ),
+        ],
+      );
+      return _layout(
+        context,
+        colors,
+        media,
+        hasReactions: hasReactions,
+        failed: failed,
+      );
+    }
+
     final bubble = Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
+      padding: hasAttachments
+          ? const EdgeInsets.fromLTRB(3, 3, 3, 7)
+          : const EdgeInsets.fromLTRB(12, 8, 10, 7),
       decoration: BoxDecoration(
         gradient: isMe && !deleted
             ? LinearGradient(
@@ -1232,6 +1748,7 @@ class _MessageBubble extends StatelessWidget {
             _ReplyQuote(author: replyAuthor, text: replyText, onMine: isMe),
             const SizedBox(height: 6),
           ],
+          if (hasAttachments) ...[attachmentsView(), const SizedBox(height: 4)],
           if (deleted)
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -1250,18 +1767,53 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ],
             )
+          else if (message.hasText || !hasAttachments)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                hasAttachments ? 9 : 0,
+                hasAttachments ? 3 : 0,
+                hasAttachments ? 7 : 0,
+                0,
+              ),
+              child: _TextWithMeta(
+                text: message.content ?? '',
+                textColor: onBubble,
+                meta: _Meta(message: shown, isMe: isMe, color: metaColor),
+                metaLabel: _Meta.label(message),
+                showTicks: isMe,
+              ),
+            )
           else
-            _TextWithMeta(
-              text: message.content ?? '',
-              textColor: onBubble,
-              meta: _Meta(message: message, isMe: isMe, color: metaColor),
-              metaLabel: _Meta.label(message),
-              showTicks: isMe,
+            Padding(
+              padding: const EdgeInsets.only(right: 7),
+              child: Align(
+                alignment: Alignment.centerRight,
+                widthFactor: 1,
+                child: _Meta(message: shown, isMe: isMe, color: metaColor),
+              ),
             ),
         ],
       ),
     );
 
+    return _layout(
+      context,
+      colors,
+      bubble,
+      hasReactions: hasReactions,
+      failed: failed,
+    );
+  }
+
+  /// Avatar column, the bubble with its reaction chip, and the retry line.
+  Widget _layout(
+    BuildContext context,
+    _ChatColors colors,
+    Widget bubble, {
+    required bool hasReactions,
+    required bool failed,
+  }) {
+    final colorScheme = context.colorScheme;
     return Padding(
       padding: EdgeInsets.only(bottom: isLastInGroup ? 10 : 2),
       child: Row(
@@ -1297,7 +1849,7 @@ class _MessageBubble extends StatelessWidget {
                       // Room for the reaction chip overlapping the corner.
                       padding: EdgeInsets.only(bottom: hasReactions ? 14 : 0),
                       child: GestureDetector(
-                        onTap: failed
+                        onTap: failed || waiting
                             ? onRetry
                             : () =>
                                   FocusManager.instance.primaryFocus?.unfocus(),
@@ -1319,6 +1871,31 @@ class _MessageBubble extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (waiting && isMe)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, right: 4),
+                    child: GestureDetector(
+                      onTap: onRetry,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.schedule_rounded,
+                            size: 14,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Waiting for network · Tap to send now',
+                            style: AppTextStyle.textXs(
+                              color: colorScheme.onSurfaceVariant,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (failed && isMe)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, right: 4),

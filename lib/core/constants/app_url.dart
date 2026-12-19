@@ -91,6 +91,13 @@ abstract class AppUrl {
 
   static const String getMyProfile = "$baseUrl/auth/me";
   static const String updateMyProfile = "$baseUrl/users/me";
+
+  /// Remote feature flags (public). Missing on older servers: the app then
+  /// keeps its safe defaults.
+  static const String appConfig = "$baseUrl/config";
+
+  /// Another member's profile. Only the public fields are read from it.
+  static String userProfile(String userId) => "$baseUrl/users/$userId";
   static const String changePassword = "$baseUrl/users/me/password"; // PATCH
   /// POST `{reason?, feedback?}`: emails a 6-digit code to confirm deletion.
   static const String requestAccountDeletion = "$baseUrl/users/me/delete";
@@ -156,6 +163,11 @@ abstract class AppUrl {
       "$baseUrl/messages/$id/me"; // DELETE
   static String messageReactions(String id) =>
       "$baseUrl/messages/$id/reactions"; // POST, DELETE
+  static const String blocks = "$baseUrl/blocks"; // GET my blocked users
+  static String blockUser(String userId) =>
+      "$baseUrl/blocks/$userId"; // POST block, DELETE unblock
+  static const String reports =
+      "$baseUrl/reports"; // POST {reportedUser?|reportedMessage?, reason, description?}
 
   //----reviews
   static String otherBusinessReviews(String businessId) =>

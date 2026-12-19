@@ -1,3 +1,4 @@
+import 'package:loci/core/services/app_config/app_config_service.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:loci/core/network/network_caller.dart';
@@ -15,6 +16,7 @@ import 'package:loci/features/browse_business/data/repositories/browse_business_
 import 'package:loci/features/browse_business/domain/services/browse_business_service.dart';
 import 'package:loci/features/chat/data/repositories/chat_repository.dart';
 import 'package:loci/features/chat/domain/services/chat_service.dart';
+import 'package:loci/features/chat/domain/services/chat_attachment_uploader.dart';
 import 'package:loci/features/chat/presentation/controllers/chat_list_controller.dart';
 import 'package:loci/features/chat/presentation/controllers/new_chat_controller.dart';
 import 'package:loci/features/common/data/repositories/common_repository.dart';
@@ -89,6 +91,12 @@ class AppBindings extends Bindings {
 
     // Network (token callback is lazy — safe before AuthController exists)
     Get.put<NetworkCaller>(setUpNetworkClient(), permanent: true);
+
+    // Remote feature flags (GET /config); safe defaults until it answers.
+    Get.put<AppConfigService>(
+      AppConfigService(Get.find<NetworkCaller>()),
+      permanent: true,
+    );
 
     // Auth session (must be available before feature flows)
     Get.put<AuthRepository>(
@@ -217,6 +225,11 @@ class AppBindings extends Bindings {
     );
 
     Get.put<ChatSocketService>(ChatSocketService(), permanent: true);
+    // Photos, videos and files left unsent (no network, app closed mid-send)
+    // go out by themselves once the app is back online.
+    ChatAttachmentUploader.instance.bindAutoResume(
+      Get.find<ChatSocketService>(),
+    );
 
     // Owns its own registration order; the bridge here needs the socket above.
     PushNotificationBinding.register();

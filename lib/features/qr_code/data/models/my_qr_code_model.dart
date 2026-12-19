@@ -22,6 +22,19 @@ class ConnectViaQrResult {
     this.data,
   });
 
+  Map<String, dynamic>? get _user {
+    final u = data?['user'];
+    return u is Map ? Map<String, dynamic>.from(u) : null;
+  }
+
+  /// The person this scan connected with (`data.user` from `/connections/scan`).
+  String get userId => (_user?['id'] ?? _user?['_id'] ?? '').toString();
+  String get userName => (_user?['name'] ?? '').toString();
+  String? get userAvatar {
+    final a = _user?['avatar']?.toString();
+    return (a == null || a.isEmpty) ? null : a;
+  }
+
   factory ConnectViaQrResult.fromJson(Map<String, dynamic> json) {
     final msg = json['message']?.toString() ?? 'Connection added successfully';
     final dataMap = json['data'] is Map<String, dynamic>

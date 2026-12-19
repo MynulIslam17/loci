@@ -11,6 +11,7 @@ import 'package:loci/shared/widgets/custom_text_field.dart';
 import 'package:loci/shared/widgets/error_state.dart';
 import 'package:loci/core/utils/time_parser.dart';
 import 'package:loci/features/community/data/models/comment_model.dart';
+import 'package:loci/features/profile/presentation/user_profile_navigation.dart';
 import 'package:loci/features/main_nav/presentation/widgets/ios_glass_bottom_nav_bar.dart';
 
 class PostCommentSection extends StatelessWidget {
@@ -70,6 +71,18 @@ class PostCommentSection extends StatelessWidget {
     if (result == false) return;
     // Only clear if the user hasn't started typing something else meanwhile.
     if (controller.text.trim() == text) controller.clear();
+  }
+
+  /// Opens the commenter's profile (nothing for a deleted account).
+  void _openAuthor(CommentAuthor author) {
+    if (author.name == CommentAuthor.unknownName && author.avatar.isEmpty) {
+      return;
+    }
+    UserProfileNavigation.open(
+      userId: author.id,
+      name: author.name,
+      avatar: author.avatar,
+    );
   }
 
   @override
@@ -161,11 +174,14 @@ class PostCommentSection extends StatelessWidget {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CustomCachedImage(
-                                width: 30,
-                                height: 30,
-                                isCircle: true,
-                                imageUrl: comment.author.avatar,
+                              GestureDetector(
+                                onTap: () => _openAuthor(comment.author),
+                                child: CustomCachedImage(
+                                  width: 30,
+                                  height: 30,
+                                  isCircle: true,
+                                  imageUrl: comment.author.avatar,
+                                ),
                               ),
 
                               const SizedBox(width: 10),
@@ -192,11 +208,15 @@ class PostCommentSection extends StatelessWidget {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          comment.author.name,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            color: colorScheme.onSurface,
+                                        GestureDetector(
+                                          onTap: () =>
+                                              _openAuthor(comment.author),
+                                          child: Text(
+                                            comment.author.name,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              color: colorScheme.onSurface,
+                                            ),
                                           ),
                                         ),
 

@@ -85,7 +85,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
   final _reactionCtrl = StreamController<ReactionUpdate>.broadcast();
   final _typingCtrl = StreamController<TypingEvent>.broadcast();
   final _presenceCtrl = StreamController<PresenceEvent>.broadcast();
-  final _errorCtrl = StreamController<String>.broadcast();
+  final _errorCtrl = StreamController<ChatSocketError>.broadcast();
   final _connectionCtrl = StreamController<bool>.broadcast();
 
   Stream<ChatMessageModel> get onMessage => _messageCtrl.stream;
@@ -101,7 +101,12 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
   Stream<ReactionUpdate> get onReaction => _reactionCtrl.stream;
   Stream<TypingEvent> get onTyping => _typingCtrl.stream;
   Stream<PresenceEvent> get onPresence => _presenceCtrl.stream;
-  Stream<String> get onError => _errorCtrl.stream;
+  Stream<ChatSocketError> get onError => _errorCtrl.stream;
+
+  /// Sends waiting for their ack: tempId → where it was going. Lets a
+  /// `chat:error` be pinned on the message it is about.
+  final Map<String, ({String? conversationId, String? recipientId})>
+  _pendingSends = {};
 
   /// Token the current socket was built with — rebuild only when it changes,
   /// so repeated connect() calls don't spawn parallel managers (which keep
@@ -211,8 +216,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
     _logger.d(
       'ChatSocket: (re)connecting (force: $force) to ${AppUrl.socketUrl} …',
     );
-    _socket?.dispose();
-    _socket = null;
+    _disposeSocket();
 
     _socket = io.io(
       AppUrl.socketUrl,
@@ -225,7 +229,11 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
           // New Manager per session — never reuse a cached (possibly
           // disposed) engine or a stale auth token.
           .disableMultiplex()
-          .setAuth({'token': token})
+          // Read the token at every handshake, reconnects included. A fixed
+          // map let a reconnect after an in-session account switch sign the
+          // socket in as the previous user, so every send, reaction and
+          // delete was refused as "not a member" until the app restarted.
+          .setAuthFn((send) => send({'token': _currentToken()}))
           .enableReconnection()
           .build(),
     );
@@ -246,10 +254,23 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
 
   void disconnect() {
     _logger.d('ChatSocket: disconnect() — disposing socket.');
-    _socket?.dispose();
-    _socket = null;
+    _disposeSocket();
     _socketToken = null;
   }
+
+  /// Disposes the socket and closes its Manager, so no reconnect loop of the
+  /// old session survives (dispose alone leaves a Manager that is mid-retry).
+  void _disposeSocket() {
+    final old = _socket;
+    _socket = null;
+    if (old == null) return;
+    old.dispose();
+    old.io.close();
+  }
+
+  String _currentToken() => Get.isRegistered<AuthController>()
+      ? Get.find<AuthController>().accessToken ?? ''
+      : '';
 
   /// Registers [handler] for [event], logging every payload that arrives.
   void _onEvent(String event, void Function(dynamic data) handler) {
@@ -270,6 +291,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
       _emittedTempIds.clear();
       _globalFlushingTempIds.clear();
       _ackWaiters.clear();
+      _pendingSends.clear();
       unawaited(flushGlobalOutbox());
     });
     s.onDisconnect((reason) {
@@ -282,6 +304,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
         if (!waiter.isCompleted) waiter.complete();
       }
       _ackWaiters.clear();
+      _pendingSends.clear();
       _connectionCtrl.add(false);
     });
     s.onConnectError((e) => _logger.e('ChatSocket ✖ connect error: $e'));
@@ -294,6 +317,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
       _emittedTempIds.clear();
       _globalFlushingTempIds.clear();
       _ackWaiters.clear();
+      _pendingSends.clear();
       unawaited(flushGlobalOutbox());
     });
 
@@ -393,10 +417,7 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
       );
     });
 
-    _onEvent(ChatSocketEvent.error, (data) {
-      final map = _asMap(data);
-      _errorCtrl.add(map['message']?.toString() ?? 'Chat error');
-    });
+    _onEvent(ChatSocketEvent.error, (data) => handleServerError(data));
   }
 
   // ── Emitters ─────────────────────────────────────────────────────────────────
@@ -450,6 +471,10 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
       _emittedTempIds.add(tempId);
       _globalFlushingTempIds.add(tempId);
       _ackWaiters.putIfAbsent(tempId, Completer<void>.new);
+      _pendingSends[tempId] = (
+        conversationId: conversationId,
+        recipientId: recipientId,
+      );
     }
     _emit(ChatSocketEvent.sendMessage, {
       'conversationId': ?conversationId,
@@ -541,11 +566,104 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
 
   void _completeAckWait(String? tempId) {
     if (tempId == null || tempId.isEmpty) return;
+    _pendingSends.remove(tempId);
     _globalFlushingTempIds.remove(tempId);
     final waiter = _ackWaiters.remove(tempId);
     if (waiter != null && !waiter.isCompleted) {
       waiter.complete();
     }
+  }
+
+  /// Server texts that mean "this message will never be accepted" — retrying
+  /// it can only fail again (and used to pop this error up in every chat).
+  static const List<String> _sendRejections = [
+    "can't send messages",
+    'not a member of this conversation',
+    'conversation not found',
+    'cannot message yourself',
+    'content is required',
+    'conversationid or recipientid is required',
+  ];
+
+  static bool isSendRejection(String message) {
+    final lower = message.toLowerCase();
+    return _sendRejections.any(lower.contains);
+  }
+
+  /// `chat:error` handler (public for tests). The server says which send it
+  /// rejected by echoing `tempId`; older servers don't, and then the error is
+  /// pinned on the send only when exactly one is in flight and the text is a
+  /// send rejection. A rejected send stops holding up the outbox at once and
+  /// leaves it — it stays in the thread as a failed bubble with Retry.
+  @visibleForTesting
+  void handleServerError(dynamic data) {
+    final map = _asMap(data);
+    final message = map['message']?.toString() ?? 'Chat error';
+
+    String? nonEmpty(Object? v) {
+      final str = v?.toString();
+      return (str == null || str.isEmpty) ? null : str;
+    }
+
+    var tempId = nonEmpty(map['tempId']);
+    if (tempId == null &&
+        _pendingSends.length == 1 &&
+        isSendRejection(message)) {
+      tempId = _pendingSends.keys.first;
+    }
+    final target = tempId == null ? null : _pendingSends[tempId];
+    final conversationId =
+        target?.conversationId ?? nonEmpty(map['conversationId']);
+    final recipientId = target?.recipientId ?? nonEmpty(map['recipientId']);
+
+    if (tempId != null && isSendRejection(message)) {
+      _rejectSend(tempId);
+    }
+
+    _errorCtrl.add(
+      ChatSocketError(
+        message: message,
+        tempId: tempId,
+        conversationId: conversationId,
+        recipientId: recipientId,
+      ),
+    );
+  }
+
+  /// Tests: register a send as in flight without a live socket.
+  @visibleForTesting
+  void trackPendingSend(
+    String tempId, {
+    String? conversationId,
+    String? recipientId,
+  }) {
+    _pendingSends[tempId] = (
+      conversationId: conversationId,
+      recipientId: recipientId,
+    );
+    _ackWaiters.putIfAbsent(tempId, Completer<void>.new);
+  }
+
+  @visibleForTesting
+  bool isAwaitingAck(String tempId) => _ackWaiters.containsKey(tempId);
+
+  void _rejectSend(String tempId) {
+    _logger.w('ChatSocket: server rejected $tempId — no more auto-retries.');
+    final storage = _storageOrNull();
+    if (storage != null) {
+      // Stays in the outbox as a failed bubble (Retry re-sends it); the
+      // rejected mark keeps automatic flushes from resending it.
+      for (final entry in storage.getAllPendingMessages().entries) {
+        for (final m in entry.value) {
+          if (m.id == tempId) {
+            storage.addPendingMessage(entry.key, m.copyWith(status: 'failed'));
+          }
+        }
+      }
+      storage.markSendRejected(tempId);
+    }
+    _emittedTempIds.remove(tempId);
+    _completeAckWait(tempId);
   }
 
   Completer<void>? _flushCompleter;
@@ -613,10 +731,15 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
     HiveStorageService storage, {
     Set<String> skipIds = const {},
   }) {
+    final rejected = storage.getRejectedSendIds();
     for (final entry in storage.getAllPendingMessages().entries) {
       for (final m in entry.value) {
         if (m.content == null || m.content!.isEmpty) continue;
+        // Attachments travel over REST (ChatAttachmentUploader). Emitting one
+        // here would deliver its caption alone and drop the files.
+        if (m.attachments.isNotEmpty) continue;
         if (skipIds.contains(m.id)) continue;
+        if (rejected.contains(m.id)) continue;
         return (entry.key, m);
       }
     }
@@ -706,6 +829,24 @@ class ChatSocketService extends GetxService with WidgetsBindingObserver {
 }
 
 // ── Event payload value-objects ─────────────────────────────────────────────────
+/// A `chat:error`. [tempId] and [conversationId]/[recipientId] are set when
+/// the error is known to be about one particular send.
+class ChatSocketError {
+  final String message;
+  final String? tempId;
+  final String? conversationId;
+  final String? recipientId;
+
+  const ChatSocketError({
+    required this.message,
+    this.tempId,
+    this.conversationId,
+    this.recipientId,
+  });
+
+  bool get isAboutASend => tempId != null;
+}
+
 class MessageAck {
   final String? tempId;
   final ChatMessageModel message;
