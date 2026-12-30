@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, visibleForTesting;
 import 'package:get/get.dart';
 import 'package:loci/core/services/socket/chat_socket_service.dart';
 import 'package:loci/features/auth/presentation/controllers/auth_controller.dart';
@@ -46,7 +47,7 @@ class ChatNotificationBridge extends GetxService {
           ? 'New message'
           : message.sender.name,
       senderAvatar: message.sender.avatar,
-      body: _preview(message),
+      body: previewFor(message),
     );
 
     // The thread on screen renders the message itself — but only while the
@@ -89,11 +90,22 @@ class ChatNotificationBridge extends GetxService {
     return myId != null && message.sender.id == myId;
   }
 
-  static String _preview(ChatMessageModel message) {
+  /// Same wording as the server's push, so a message reads the same whichever
+  /// way it arrives.
+  @visibleForTesting
+  static String previewFor(ChatMessageModel message) {
     final content = message.content?.trim();
     if (content != null && content.isNotEmpty) return content;
     final count = message.attachments.length;
-    if (count > 0) return count == 1 ? 'Attachment' : '$count attachments';
+    if (count > 1) return 'Sent $count attachments';
+    if (count == 1) {
+      return switch (message.attachments.first.type) {
+        AttachmentKind.audio => 'Sent a voice message',
+        AttachmentKind.image => 'Sent a photo',
+        AttachmentKind.video => 'Sent a video',
+        _ => 'Sent a file',
+      };
+    }
     return 'New message';
   }
 

@@ -230,7 +230,8 @@ class ChatAttachment {
   /// by the OS; always fall back to [url].
   final String? localPath;
 
-  /// Voice notes: length recorded on this device, when known.
+  /// Voice notes: length in milliseconds, recorded on this device or sent by
+  /// the server (`duration`), when known.
   final int? durationMs;
 
   ChatAttachment({
@@ -281,6 +282,9 @@ class ChatAttachment {
     durationMs: durationMs ?? this.durationMs,
   );
 
+  static int? _positiveMs(dynamic raw) =>
+      raw is num && raw.isFinite && raw > 0 ? raw.toInt() : null;
+
   static List<ChatAttachment> listFromJson(dynamic raw) {
     if (raw is! List) return const [];
     return raw
@@ -305,7 +309,9 @@ class ChatAttachment {
       mimeType: json['mimeType']?.toString(),
       size: (json['size'] as num?)?.toInt(),
       localPath: json['localPath']?.toString(),
-      durationMs: (json['durationMs'] as num?)?.toInt(),
+      // `durationMs` is this app's own cache; the server calls it `duration`.
+      durationMs:
+          _positiveMs(json['durationMs']) ?? _positiveMs(json['duration']),
     );
   }
 

@@ -816,7 +816,9 @@ class NetworkCaller {
         isSuccess: false,
         statusCode: streamed.statusCode,
         errorMessage: streamed.statusCode == 413
-            ? 'That file is too large to send.'
+            ? (decoded?['code'] == 'LIMIT_FILE_COUNT'
+                  ? 'Too many files in one message.'
+                  : 'That file is too large to send.')
             : _resolveErrorMessage(streamed.statusCode, decoded),
         errorCode: _reportErrorCode(streamed.statusCode, decoded),
         body: decoded,
